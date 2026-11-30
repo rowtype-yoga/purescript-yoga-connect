@@ -12,6 +12,7 @@ import Test.Yoga.Connect.StatusSpec as StatusSpec
 import Test.Yoga.Connect.ProtobufSpec as ProtobufSpec
 import Test.Yoga.Connect.ProtoSpec as ProtoSpec
 import Test.Yoga.Connect.TypedCallSpec as TypedCallSpec
+import Test.Yoga.Connect.JsonCallSpec as JsonCallSpec
 
 main :: Effect Unit
 main = launchAff_ do
@@ -22,3 +23,4 @@ main = launchAff_ do
     ProtobufSpec.spec
     ProtoSpec.spec
     TypedCallSpec.spec
+    JsonCallSpec.spec

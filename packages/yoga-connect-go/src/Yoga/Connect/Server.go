@@ -23,6 +23,8 @@ type Call = *call
 type server struct {
 	routes *http.ServeMux
 	http   *http.Server
+	// messages has the request and response types of each route DescribeImpl learned, for JSON.
+	messages map[string]methodMessages
 }
 
 // call holds what the PureScript handler reads and writes. Exactly one of the streams is set
@@ -39,7 +41,7 @@ type call struct {
 }
 
 func CreateServerImpl() *server {
-	return &server{routes: http.NewServeMux()}
+	return &server{routes: http.NewServeMux(), messages: map[string]methodMessages{}}
 }
 
 func UnaryImpl(procedure string, handle func(*call), s *server) {
@@ -49,13 +51,13 @@ func UnaryImpl(procedure string, handle func(*call), s *server) {
 			return nil, failure
 		}
 		return connect.NewResponse(&answered.response), nil
-	}, rawBytes))
+	}, rawBytes, s.jsonFor(procedure)))
 }
 
 func ServerStreamImpl(procedure string, handle func(*call), s *server) {
 	s.routes.Handle(procedure, connect.NewServerStreamHandler(procedure, func(ctx context.Context, request *connect.Request[[]byte], stream *connect.ServerStream[[]byte]) error {
 		return asError(run(handle, &call{context: ctx, request: *request.Msg, serverStream: stream}))
-	}, rawBytes))
+	}, rawBytes, s.jsonFor(procedure)))
 }
 
 func ClientStreamImpl(procedure string, handle func(*call), s *server) {
@@ -65,13 +67,13 @@ func ClientStreamImpl(procedure string, handle func(*call), s *server) {
 			return nil, failure
 		}
 		return connect.NewResponse(&answered.response), nil
-	}, rawBytes))
+	}, rawBytes, s.jsonFor(procedure)))
 }
 
 func BidiStreamImpl(procedure string, handle func(*call), s *server) {
 	s.routes.Handle(procedure, connect.NewBidiStreamHandler(procedure, func(ctx context.Context, stream *connect.BidiStream[[]byte, []byte]) error {
 		return asError(run(handle, &call{context: ctx, bidiStream: stream}))
-	}, rawBytes))
+	}, rawBytes, s.jsonFor(procedure)))
 }
 
 // run calls the handler and returns the call's failure. A panic is an internal error rather

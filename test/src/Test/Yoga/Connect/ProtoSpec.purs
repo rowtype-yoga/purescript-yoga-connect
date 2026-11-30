@@ -2,6 +2,7 @@ module Test.Yoga.Connect.ProtoSpec where
 
 import Prelude
 
+import Data.Map (Map)
 import Data.Maybe (Maybe)
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual)
@@ -27,6 +28,39 @@ spec :: Spec Unit
 spec = describe "the .proto of a service type" do
   it "has a request and a response message per method, nested messages and enums named after their fields" do
     printProto @Studio `shouldEqual` studioProto
+
+  it "writes a map field as protoc reads it" do
+    printProto @Inventory `shouldEqual` inventoryProto
+
+type Inventory = Service "inventory.v1.Inventory"
+  { count :: Unary (Message { skus :: 1 := Array String }) (Message { onHand :: 1 := Map String Int, bins :: 2 := Map Int Bin }) ()
+  }
+
+type Bin = Named "Bin" (Message { aisle :: 1 := String })
+
+inventoryProto :: String
+inventoryProto =
+  """syntax = "proto3";
+
+package inventory.v1;
+
+service Inventory {
+  rpc Count(inventory.v1.CountRequest) returns (inventory.v1.CountResponse);
+}
+
+message CountRequest {
+  repeated string skus = 1;
+}
+
+message CountResponse {
+  map<string, int32> on_hand = 1;
+  map<int32, Bin> bins = 2;
+}
+
+message Bin {
+  string aisle = 1;
+}
+"""
 
 -- | protoc reads it as it is.
 studioProto :: String

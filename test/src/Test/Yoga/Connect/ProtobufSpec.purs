@@ -5,7 +5,10 @@ import Prelude
 import Data.Either (Either(..), isLeft)
 import Data.Generic.Rep (class Generic)
 import Data.Int64 as Int64
+import Data.Map (Map)
+import Data.Map as Map
 import Data.Maybe (Maybe(..))
+import Data.Tuple.Nested ((/\))
 import Data.Show.Generic (genericShow)
 import Data.Variant (Variant, inj)
 import Effect.Aff (Aff)
@@ -70,6 +73,35 @@ spec = describe "protocol buffer codecs worked out from message types" do
       decode @Quote (Bytes.fromArray [ 10, 5, 65 ]) `shouldEqual` Left (Truncated 1)
       decode @Quote (Bytes.fromArray [ 10, 1, 255 ]) `shouldEqual` Left (InvalidUtf8 2)
       decode @Empty (Bytes.fromArray [ 255 ]) `shouldSatisfy` isLeft
+
+  describe "maps" do
+    it "go as one entry message per key, key 1 and value 2, sorted by key" do
+      Bytes.toArray (encode @Stock { stock: Map.fromFoldable [ "b" /\ 2, "a" /\ 1 ] }) `shouldEqual` [ 10, 5, 10, 1, 97, 16, 1, 10, 5, 10, 1, 98, 16, 2 ]
+
+    it "give back what they encoded, keyed by any key type, with messages and enums as values" do
+      decode @Warehouse (encode @Warehouse warehouse) `shouldEqual` Right warehouse
+
+    it "take a key or value left out of an entry at its default, and the last entry of a key" do
+      decode @Stock (Bytes.fromArray [ 10, 2, 16, 7, 10, 3, 10, 1, 97, 10, 5, 10, 1, 97, 16, 4 ]) `shouldEqual` Right { stock: Map.fromFoldable [ "" /\ 7, "a" /\ 4 ] }
+
+    it "are an empty map when no entry comes, and go out as nothing" do
+      decode @Stock Bytes.empty `shouldEqual` Right { stock: Map.empty }
+      Bytes.toArray (encode @Stock { stock: Map.empty }) `shouldEqual` []
+
+type Stock = Message { stock :: 1 := Map String Int }
+
+type Warehouse = Message
+  { shelves :: 1 := Map Int (Message { label :: 1 := String, colors :: 2 := Array Color })
+  , painted :: 2 := Map Boolean Color
+  , weights :: 3 := Map Int64.Int64 Number
+  }
+
+warehouse :: { shelves :: Map Int { label :: String, colors :: Array Color }, painted :: Map Boolean Color, weights :: Map Int64.Int64 Number }
+warehouse =
+  { shelves: Map.fromFoldable [ 0 /\ { label: "", colors: [] }, -3 /\ { label: "top", colors: [ Blue, Red ] } ]
+  , painted: Map.fromFoldable [ true /\ Green, false /\ Red ]
+  , weights: Map.fromFoldable [ Int64.fromInt 9 /\ 0.5 ]
+  }
 
 -- | The plain type of a message, which only compiles with the right one.
 plainOf :: forall @message plain. ProtobufMessage message plain => Proxy plain

@@ -19,6 +19,7 @@
 -- | | another message | a nested `message` |
 -- | | `Array a` | `repeated a`, packed if it's a number |
 -- | | `Maybe a` | `optional a` |
+-- | | `Map k v`, keyed by a string, an integer or a boolean | `map<k, v>` |
 -- | | `OneOf (circle :: 4 := Circle, square :: 5 := Square)` | a `oneof`, a `Variant` to handlers |
 -- |
 -- | This module only says what a message is. How it goes over the wire is up to a codec, and

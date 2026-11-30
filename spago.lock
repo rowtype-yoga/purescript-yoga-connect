@@ -120,6 +120,9 @@
               "maybe": ">=6.0.1 <7.0.0"
             },
             {
+              "ordered-collections": ">=3.3.0 <4.0.0"
+            },
+            {
               "partial": ">=4.0.1 <5.0.0"
             },
             {
@@ -491,7 +494,7 @@
       },
       "yoga-go-http-om": {
         "git": "https://github.com/rowtype-yoga/purescript-yoga-go-http-om.git",
-        "ref": "v0.2.0"
+        "ref": "v0.2.1"
       },
       "yoga-protobuf": {
         "git": "https://github.com/rowtype-yoga/purescript-yoga-protobuf.git",
@@ -1507,7 +1510,7 @@
     "yoga-go-http-om": {
       "type": "git",
       "url": "https://github.com/rowtype-yoga/purescript-yoga-go-http-om.git",
-      "rev": "33ca06e8b9dc118d750cbc5cc183c88b6b985f12",
+      "rev": "db2e808af8288a4dee7ea50b67e87b6976d40b86",
       "dependencies": [
         "aff",
         "arrays",
@@ -1641,8 +1644,8 @@
     },
     "yoga-om-layer": {
       "type": "registry",
-      "version": "2.1.0",
-      "integrity": "sha256-4XxwLT/1JJQovIkH/qog5YRa4WcP8SbfKFrWs214/sQ=",
+      "version": "2.2.0",
+      "integrity": "sha256-sFwV7ZQLRMLOBwqwdOUDrU/3MCJYqrkcboBv2JFjG+0=",
       "dependencies": [
         "aff",
         "aff-retry",
@@ -1651,6 +1654,7 @@
         "effect",
         "exceptions",
         "foldable-traversable",
+        "foreign",
         "maybe",
         "nullable",
         "ordered-collections",

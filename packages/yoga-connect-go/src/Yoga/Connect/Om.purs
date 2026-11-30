@@ -20,6 +20,7 @@ module Yoga.Connect.Om
   ( module Yoga.Connect.Message
   , module Yoga.Connect.Schema
   , module Yoga.Connect.Proto
+  , module Yoga.Connect.Descriptor
   , module Yoga.Connect.Protobuf
   , module Yoga.Connect.Om.Handler
   , module Yoga.Connect.Om.Client
@@ -37,6 +38,7 @@ import Yoga.Connect.Message (type (:=), Message, Named, OneOf)
 import Yoga.Connect.Om.Client (client, clientWithin)
 import Yoga.Connect.Om.Handler (Handler, handle, registerService, registerServiceWith, reject, withoutRequests)
 import Yoga.Connect.Proto (printProto)
+import Yoga.Connect.Descriptor (descriptorOf)
 import Yoga.Connect.Protobuf (codecOf, decode, encode)
 import Yoga.Connect.Rejection (WithCode)
 import Yoga.Connect.Schema (BidiStream, ClientStream, ServerStream, Service, Unary)

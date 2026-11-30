@@ -52,6 +52,7 @@ module Yoga.Connect.Protobuf
   , Member(..)
   , FieldShape
   , Cardinality(..)
+  , class MapKey
   , ValueKind(..)
   ) where
 
@@ -63,6 +64,7 @@ import Data.Function.Uncurried (Fn3, Fn4, mkFn3, mkFn4, runFn3, runFn4)
 import Data.Generic.Rep (class Generic, Constructor(..), NoArguments(..), Sum(..), from, to)
 import Data.Int.Bits (shl, zshr, (.&.), (.|.))
 import Data.Int64 (Int64)
+import Data.Map (Map)
 import Data.Maybe (Maybe(..), fromMaybe, fromMaybe', maybe)
 import Data.Newtype (un)
 import Data.Reflectable (class Reflectable, reflectType)
@@ -85,7 +87,7 @@ import Yoga.Protobuf.Bytes (Bytes)
 import Yoga.Protobuf.Bytes as Bytes
 import Yoga.Protobuf.Codec (Codec(..), codec)
 import Yoga.Protobuf.Codec as Codec
-import Yoga.Protobuf.Decode (Reader)
+import Yoga.Protobuf.Decode (Reader, mapFromEntries)
 import Yoga.Protobuf.Error (DecodeError(..), failure)
 import Yoga.Protobuf.Fields (Fields)
 import Yoga.Protobuf.Fields as Fields
@@ -174,7 +176,8 @@ data Member
 
 type FieldShape = { name :: String, number :: Int, cardinality :: Cardinality, kind :: ValueKind }
 
-data Cardinality = Once | Repeated | Optional
+-- | `Mapped` is a `map<key, value>` field, with the name of its key's type.
+data Cardinality = Once | Repeated | Optional | Mapped String
 
 -- | A nested message or enum has the name `Named` gave it, if it has one.
 data ValueKind
@@ -384,6 +387,14 @@ else instance Value value plain => Field (Maybe value) (Maybe plain) where
   fieldCodec _ number = { read: optional value number, noted: notedOnce value number, write: writeOptional value number, cardinality: Optional, kind: value.kind }
     where
     value = valueCodec (Proxy :: Proxy value)
+else instance (MapKey key plainKey, Ord plainKey, Value value plainValue) => Field (Map key value) (Map plainKey plainValue) where
+  fieldCodec _ number = { read: ignoringNoted (mapEntries key value number), noted: [], write: writeMap key value number, cardinality: Mapped (scalarName key.kind), kind: value.kind }
+    where
+    key = valueCodec (Proxy :: Proxy key)
+    value = valueCodec (Proxy :: Proxy value)
+    scalarName = case _ of
+      Scalar name -> name
+      _ -> unsafeCrashWith "a map's key is a scalar"
 else instance Value value plain => Field value plain where
   fieldCodec _ number = { read: once value number, noted: notedOnce value number, write: writeOnce value number, cardinality: Once, kind: value.kind }
     where
@@ -474,6 +485,16 @@ else instance (Generic enum constructors, EnumConstructors constructors) => Valu
     write writer value = Writer.int32 writer (index value)
     index value = enumToIndex (from value)
 
+-- | What a map's keys can be: protocol buffers key maps by integers, booleans and strings.
+class Value key plain <= MapKey key plain | key -> plain
+
+instance MapKey String String
+instance MapKey Int Int
+instance MapKey Int64 Int64
+instance MapKey UInt32 UInt32
+instance MapKey UInt64 UInt64
+instance MapKey Boolean Boolean
+
 -- | The constructors of an enum, numbered from 0 in the order they're written.
 class EnumConstructors :: Type -> Constraint
 class EnumConstructors rep where
@@ -504,11 +525,13 @@ once value number
   | notable number = mkFn4 \input fields _ end -> do
       let position = Fields.at fields number
       if position < 0 then Right value.default else runFn3 value.read input position end <#> \(found /\ _) -> found
-  | otherwise = ignoringNoted scanned
-  where
-  scanned = foldField number value.default \kept input tag position end ->
-    if wireTypeOf tag == value.wireType then runFn3 value.read input position end
-    else skipped kept input tag position end
+  | otherwise = ignoringNoted (lastValue value number)
+
+-- | The last value of field `number`, or its default, found in a pass of its own.
+lastValue :: forall a. ValueCodec a -> Int -> Reader a
+lastValue value number = foldField number value.default \kept input tag position end ->
+  if wireTypeOf tag == value.wireType then runFn3 value.read input position end
+  else skipped kept input tag position end
 
 optional :: forall a. ValueCodec a -> Int -> FieldReader (Maybe a)
 optional value number = mkFn4 \input fields start end -> runFn4 lastOne input fields start end <#> map \(_ /\ found) -> found
@@ -588,6 +611,23 @@ repeated value number = mkFn3 \input start end -> runFn3 collected input start e
         Left problem -> Left problem
         Right (found /\ next) -> eachPacked input end next (Repeated.snoc values found)
 
+-- | A map's entries, each a message of its key, `1`, and its value, `2`, either at its default
+-- | when it's left out. A later entry for a key replaces an earlier one.
+mapEntries :: forall k v. Ord k => ValueCodec k -> ValueCodec v -> Int -> Reader (Map k v)
+mapEntries key value number = mkFn3 \input start end -> runFn3 collected input start end <#> mapFromEntries
+  where
+  collected = foldField number Repeated.empty \entries input tag position end ->
+    if wireTypeOf tag == delimited then entryAt input position end <#> \(entry /\ next) -> Repeated.snoc entries entry /\ next
+    else skipped entries input tag position end
+  entryAt input position end = do
+    let payload = Wire.varintEnd input position end
+    let next = Wire.delimitedEnd input position payload end
+    if next < 0 then Left (failure next position)
+    else do
+      foundKey <- runFn3 (lastValue key 1) input payload next
+      foundValue <- runFn3 (lastValue value 2) input payload next
+      pure ({ key: foundKey, value: foundValue } /\ next)
+
 -- | Folds `step` over each time field `number` comes between two positions, and skips the
 -- | other fields. `step` gets the tag and where it ends, and says where the field ends.
 foldField :: forall kept. Int -> kept -> (kept -> Bytes -> Int -> Int -> Int -> Either DecodeError (kept /\ Int)) -> Reader kept
@@ -636,6 +676,18 @@ writeRepeated value number writer values
   | otherwise = Writer.eachDescending values \field -> do
       value.write writer field
       Writer.tag writer (tagOf number value.wireType)
+
+-- | Each entry as a message of its key and its value, both even at their defaults, sorted by key
+-- | as protoc's code sorts them when it writes deterministically.
+writeMap :: forall k v. ValueCodec k -> ValueCodec v -> Int -> Writer -> Map k v -> Effect Unit
+writeMap key value number writer entries = Writer.eachEntryDescending entries \entryKey entryValue -> do
+  start <- Writer.written writer
+  value.write writer entryValue
+  Writer.tag writer (tagOf 2 value.wireType)
+  key.write writer entryKey
+  Writer.tag writer (tagOf 1 key.wireType)
+  Writer.lengthSince writer start
+  Writer.tag writer (tagOf number delimited)
 
 -- Values.
 

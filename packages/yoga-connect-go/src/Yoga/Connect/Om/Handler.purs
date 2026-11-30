@@ -48,9 +48,10 @@ import Record as Record
 import Record.Builder as Builder
 import Type.Proxy (Proxy(..))
 import Yoga.Connect.Protobuf (class MethodMessage, methodCodec)
-import Yoga.Connect.Schema (class ServiceType, BidiStream, ClientStream, ServerStream, Unary, procedureOf)
+import Yoga.Connect.Descriptor (descriptorOf)
+import Yoga.Connect.Schema (class ServiceMethods, class ServiceType, BidiStream, ClientStream, ServerStream, Unary, procedureOf)
 import Yoga.Connect.Rejection (class Rejections, rejections)
-import Yoga.Connect.Server (Server, serveRejecting)
+import Yoga.Connect.Server (Server, describe, serveRejecting)
 import Yoga.Connect.Service as Connect
 import Yoga.Go.HTTP.Om.API (class PickFields, pickFields)
 import Yoga.Go.HTTP.OmIO (OmIO(..))
@@ -143,10 +144,11 @@ providing narrow (OmIO om) = OmIO (withReaderT narrow om)
 
 -- | Answers each method of the service with its handler. The handlers ask for nothing.
 registerService
-  :: forall @service name methods list handlers
+  :: forall @service name methods list connect handlers
    . ServiceType service name methods
   => IsSymbol name
   => RowToList methods list
+  => ServiceMethods list connect
   => RegisterHandlers list handlers ()
   => Record handlers
   -> Server
@@ -154,18 +156,21 @@ registerService
 registerService = registerServiceWith @service {}
 
 -- | Answers each method of the service with its handler, which gets the fields of the context it
--- | asks for.
+-- | asks for. The server answers JSON for it too.
 registerServiceWith
-  :: forall @service name methods list handlers context
+  :: forall @service name methods list connect handlers context
    . ServiceType service name methods
   => IsSymbol name
   => RowToList methods list
+  => ServiceMethods list connect
   => RegisterHandlers list handlers context
   => Record context
   -> Record handlers
   -> Server
   -> Effect Unit
-registerServiceWith context handlers server = registerHandlers (Proxy :: Proxy list) (reflectSymbol (Proxy :: Proxy name)) context handlers server
+registerServiceWith context handlers server = do
+  describe (descriptorOf @service) server
+  registerHandlers (Proxy :: Proxy list) (reflectSymbol (Proxy :: Proxy name)) context handlers server
 
 class RegisterHandlers :: RowList Type -> Row Type -> Row Type -> Constraint
 class RegisterHandlers list handlers context where

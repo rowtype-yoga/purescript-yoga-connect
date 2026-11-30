@@ -28,6 +28,7 @@ module Yoga.Connect.Server
   , serve
   , serveWith
   , listen
+  , describe
   , reject
   , class ServeMethods
   , serveMethods
@@ -46,8 +47,8 @@ import Data.Symbol (class IsSymbol)
 import Data.Variant (Variant)
 import Data.Variant as Variant
 import Effect (Effect)
-import Effect.Exception (Error, error, message)
-import Effect.Uncurried (EffectFn1, EffectFn2, EffectFn3, EffectFn5, runEffectFn1, runEffectFn2, runEffectFn3, runEffectFn5)
+import Effect.Exception (Error, error, message, throw)
+import Effect.Uncurried (EffectFn1, EffectFn2, EffectFn3, EffectFn4, EffectFn5, runEffectFn1, runEffectFn2, runEffectFn3, runEffectFn4, runEffectFn5)
 import Go.IO (IO, throwIO)
 import Go.IO.Internal (IO(..))
 import Prim.Row as Row
@@ -113,6 +114,14 @@ listen { host: Host host, port: Port port } server = do
   either (throwIO <<< error) (\boundPort -> pure { address: host, port: Port boundPort }) bound
 
 foreign import listenImpl :: EffectFn5 (String -> Either String Int) (Int -> Either String Int) String Int Server (Either String Int)
+
+-- | Lets the server answer Connect's JSON, and gRPC's, for the services an encoded
+-- | `FileDescriptorProto` describes, such as `descriptorOf @Ticker`: protojson needs their messages.
+-- | `registerService` does it for a service type.
+describe :: Bytes -> Server -> Effect Unit
+describe descriptor server = runEffectFn4 describeImpl Left (Right unit) descriptor server >>= either (throw <<< append "the service's descriptor: ") pure
+
+foreign import describeImpl :: EffectFn4 (String -> Either String Unit) (Either String Unit) Bytes Server (Either String Unit)
 
 -- | Fails the call with a status code: `reject @"notFound" "no such user"`.
 reject
