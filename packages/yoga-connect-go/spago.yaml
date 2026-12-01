@@ -21,7 +21,7 @@ package:
     - yoga-protobuf: "*"
     - yoga-strom-io: "*"
   publish:
-    version: 0.3.2
+    version: 0.4.0
     license: MIT
     location:
       githubOwner: rowtype-yoga
