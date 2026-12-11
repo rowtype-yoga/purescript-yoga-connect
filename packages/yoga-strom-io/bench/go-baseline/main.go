@@ -23,6 +23,7 @@ func main() {
 	timed("merge of two, chunks of 16", func() float64 { return mergedTotal(readings) })
 	timed("merge of two, cancellable", func() float64 { return cancellableMergedTotal(readings) })
 	timed("mapPar 8 over 20000", func() float64 { return mapParTotal(20000) })
+	timed("mapPar 8, cancellable, results streamed in order", func() float64 { return cancellableMapParTotal(20000) })
 }
 
 func sensorReadings(count int) []float64 {
@@ -176,6 +177,49 @@ func mapParTotal(count int) float64 {
 	for _, result := range results {
 		total += result
 	}
+	return total
+}
+
+// A goroutine per element, at most 8 at once, stoppable through a context: each element's
+// result is a one-value channel, handed over in order by a goroutine of their own at most 8
+// ahead of the reader, who sums them as they come, as strom's mapPar does.
+func cancellableMapParTotal(count int) float64 {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	permits := make(chan struct{}, 8)
+	promises := make(chan chan float64, 8)
+	var workers sync.WaitGroup
+	go func() {
+		defer close(promises)
+		for index := range count {
+			select {
+			case permits <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			promise := make(chan float64, 1)
+			workers.Add(1)
+			go func() {
+				defer func() { <-permits; workers.Done() }()
+				promise <- float64(index) * 1.19
+			}()
+			select {
+			case promises <- promise:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	total := 0.0
+	for promise := range promises {
+		select {
+		case result := <-promise:
+			total += result
+		case <-ctx.Done():
+			return total
+		}
+	}
+	workers.Wait()
 	return total
 }
 

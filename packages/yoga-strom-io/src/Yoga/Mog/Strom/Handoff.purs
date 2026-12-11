@@ -1,6 +1,7 @@
 -- | How goroutines of one stream pass chunks to each other, and how many of them may work at once,
--- | waiting no longer than their context lets them: go-io's channels, in a select with the
--- | context's `done`.
+-- | waiting no longer than their context lets them. A handoff is go-io's weighted queue: it counts
+-- | what it holds in elements, so it holds as many however they're chunked, and handing over costs
+-- | one lock where a channel in a select with the context's `done` costs several.
 module Yoga.Mog.Strom.Handoff
   ( Handoff
   , newHandoff
@@ -10,53 +11,37 @@ module Yoga.Mog.Strom.Handoff
   , newPermits
   , acquire
   , release
-  , acquireMany
-  , releaseMany
   , awaitAllReleased
   ) where
 
 import Prelude
 
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe)
 import Go.IO (IO)
-import Go.IO.Chan (Chan, Polled(..), newBufferedChan, tryReceive, trySend)
-import Go.IO.Context (Context, background, isCancelled)
-import Go.IO.Select (onDone, onReceive, onSend, select2)
+import Go.IO.Context (Context, background)
+import Go.IO.Queue (Queue, newQueue, put, take)
 import Go.IO.Semaphore (Semaphore, newSemaphore, size)
 import Go.IO.Semaphore as Semaphore
 
--- | A Go channel. With room for none, each value waits until it's taken.
-type Handoff a = Chan a
+-- | Values that each weigh some number of elements. With room for none, each value waits until
+-- | it's taken.
+type Handoff a = Queue a
 
--- | Room for `room` values that nobody has taken yet.
+-- | Room for values weighing `room` elements in all that nobody has taken yet. A single heavier
+-- | value still goes in once the handoff is empty.
 newHandoff :: forall a. Int -> IO (Handoff a)
-newHandoff room = newBufferedChan room
+newHandoff room = newQueue room
 
--- | Hands the value over, waiting while there's no room. `false` once the context is done, even
--- | if there is room.
-offer :: forall a. Context -> Handoff a -> a -> IO Boolean
-offer context handoff value = do
-  cancelled <- isCancelled context
-  if cancelled then pure false
-  else do
-    sentAtOnce <- trySend handoff value
-    if sentAtOnce then pure true
-    else select2
-      (onSend handoff value (pure true))
-      (onDone context (pure false))
+-- | Hands over the value, weighing `elements`, waiting while there's no room for it. `false`,
+-- | having handed over nothing, once the context is done.
+offer :: forall a. Context -> Handoff a -> Int -> a -> IO Boolean
+offer context handoff elements value = put context handoff elements value
 
 -- | The next value, waiting until there is one. `Nothing` once the context is done.
 receive :: forall a. Context -> Handoff a -> IO (Maybe a)
-receive context handoff = do
-  ready <- tryReceive handoff
-  case ready of
-    Received value -> pure (Just value)
-    _ -> select2
-      (onReceive handoff pure)
-      (onDone context (pure Nothing))
+receive context handoff = take context handoff
 
--- | A semaphore with a unit for each permit. Taking several at once waits, without waking, until
--- | all of them are free: a chunk's worth of permits costs one wait, not one per element.
+-- | A semaphore with a unit for each permit.
 type Permits = Semaphore
 
 newPermits :: Int -> IO Permits
@@ -64,20 +49,10 @@ newPermits count = newSemaphore count
 
 -- | Takes a permit, waiting while all are taken. `false` once the context is done.
 acquire :: Context -> Permits -> IO Boolean
-acquire context permits = acquireMany context permits 1
+acquire context permits = Semaphore.acquire context permits 1
 
 release :: Permits -> IO Unit
-release permits = releaseMany permits 1
-
--- | Takes `count` permits at once, waiting until that many are free. `false`, having taken none,
--- | once the context is done.
-acquireMany :: Context -> Permits -> Int -> IO Boolean
-acquireMany context permits count
-  | count <= 0 = pure true
-  | otherwise = Semaphore.acquire context permits count
-
-releaseMany :: Permits -> Int -> IO Unit
-releaseMany permits count = when (count > 0) (Semaphore.release permits count)
+release permits = Semaphore.release permits 1
 
 -- | Waits until every permit is back: until every worker is done.
 awaitAllReleased :: Permits -> IO Unit

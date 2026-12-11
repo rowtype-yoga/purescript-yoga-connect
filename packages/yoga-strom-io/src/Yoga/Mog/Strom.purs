@@ -120,7 +120,7 @@ import Go.IO.IORef (IORef, newIORef, readIORef, writeIORef)
 import Go.IO.MVar (MVar, newEmptyMVar, putMVar, readMVar)
 import Mog (Mog, liftIO, runMog)
 import Yoga.Mog.Strom.Context (Context)
-import Yoga.Mog.Strom.Handoff (Handoff, Permits, acquire, acquireMany, awaitAllReleased, newHandoff, newPermits, offer, receive, release, releaseMany)
+import Yoga.Mog.Strom.Handoff (Handoff, Permits, acquire, awaitAllReleased, newHandoff, newPermits, offer, receive, release)
 import Yoga.Mog.Strom.Schedule (Schedule, delayBefore)
 import Yoga.Mog.Strom.Scope (Exit(..), Failure, Scope, addFinalizer, attempt, closeScope, contextOf, deadlinePassedIn, exitAfter, forkScope, forkScopeWithTimeout, interrupt, interrupted, isInterrupted, isInterruption, scoped, scopedWithin, sleep, throwIfInterrupted)
 import Yoga.Mog.Strom.Scope (Scope, Exit(..), Failure, addFinalizer, contextOf, sleep) as Exports
@@ -790,10 +790,10 @@ startProducer scope handoff source stream = do
     case pulled of
       End -> pure true
       Emit chunk -> do
-        handedOver <- offer (contextOf producerScope) handoff (Pulled source chunk) # liftIO
+        handedOver <- offer (contextOf producerScope) handoff (Array.length chunk) (Pulled source chunk) # liftIO
         if handedOver then handOverAll producerScope pull else pure false
 
-  handOver producerScope signal = void (offer (contextOf producerScope) handoff signal # liftIO)
+  handOver producerScope signal = void (offer (contextOf producerScope) handoff 0 signal # liftIO)
 
 -- | Interrupts the producer and waits until it has stopped and closed its scope.
 stopProducer :: forall ctx err. Producer ctx err -> Mog ctx err Unit
@@ -802,7 +802,7 @@ stopProducer { scope, stopped } = do
   readMVar stopped # liftIO
 
 -- | Reads the streams at the same time, each on a goroutine of its own, through a handoff with
--- | room for `capacity` chunks. It ends as the strategy says, and fails as soon as one fails;
+-- | room for `capacity` elements. It ends as the strategy says, and fails as soon as one fails;
 -- | either way it stops the others first.
 mergeStreams :: forall ctx err a. Int -> HaltStrategy -> Array (Strom ctx err a) -> Strom ctx err a
 mergeStreams capacity strategy streams = Strom \scope -> do
@@ -838,34 +838,15 @@ mergeStreams capacity strategy streams = Strom \scope -> do
     HaltLeft -> source == 0
     HaltRight -> source == 1
 
--- | Up to `capacity` elements read ahead, on a goroutine of their own, while whoever reads this
--- | stream is busy with earlier ones. Each element read ahead holds a permit until it's pulled.
+-- | Up to `capacity` elements read ahead, on a goroutine of its own, while whoever reads this
+-- | stream is busy with earlier ones: a handoff with room for `capacity` elements, and the chunk
+-- | that waits to go in.
 buffer :: forall ctx err a. Int -> Strom ctx err a -> Strom ctx err a
 buffer capacity stream
   | capacity <= 0 = stream
-  | otherwise = Strom \scope -> do
-      permits <- newPermits capacity # liftIO
-      inChunksOfAtMost capacity stream
-        # holdingPermits permits
-        # readAheadBy capacity
-        # releasingPermits permits
-        # open scope
+  | otherwise = inChunksOfAtMost capacity stream # readAheadBy capacity
   where
-  readAheadBy chunks readAhead = mergeStreams chunks HaltBoth [ readAhead ]
-
-  holdingPermits permits upstream = Strom \producerScope -> do
-    pullUpstream <- open producerScope upstream
-    pure do
-      pulled <- pullUpstream
-      case pulled of
-        End -> pure End
-        Emit chunk -> do
-          permitted <- acquireMany (contextOf producerScope) permits (Array.length chunk) # liftIO
-          if permitted then pure (Emit chunk) else throwError interrupted
-
-  releasingPermits permits readAhead = readAhead # tapChunks \chunk -> releaseMany permits (Array.length chunk) # liftIO
-
-  tapChunks f readAhead = mapChunksM (\chunk -> f chunk $> chunk) readAhead
+  readAheadBy elements readAhead = mergeStreams elements HaltBoth [ readAhead ]
 
 -- | Both streams at the same time, each on a goroutine of its own, in the order their chunks
 -- | come. It ends once both have.
@@ -961,7 +942,7 @@ mapPar parallelism f stream
         # onAGoroutineOfItsOwn
         # mapChunksM (traverse awaitResult)
   where
-  onAGoroutineOfItsOwn promises = mergeStreams 1 HaltBoth [ promises ]
+  onAGoroutineOfItsOwn promises = mergeStreams parallelism HaltBoth [ promises ]
 
   startingWorkers upstream = Strom \scope -> do
     permits <- newPermits parallelism # liftIO
@@ -1006,7 +987,7 @@ mapParUnordered parallelism f stream = Strom \scope -> do
         for_ chunk \element -> runWorker workersScope permits (f element) (handOverResult workersScope results)
         startAll workersScope permits results pullUpstream
 
-  handOverResult workersScope results outcome = void (offer (contextOf workersScope) results (either (FailedWith 0) (Pulled 0 <<< Array.singleton) outcome))
+  handOverResult workersScope results outcome = void (offer (contextOf workersScope) results 1 (either (FailedWith 0) (Pulled 0 <<< Array.singleton) outcome))
 
   receiveNext scope results producer running = do
     stillRunning <- readIORef running # liftIO
