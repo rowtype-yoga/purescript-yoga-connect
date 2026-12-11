@@ -17,13 +17,13 @@ module Yoga.Mog.Strom.Handoff
 
 import Prelude
 
-import Control.Monad.Rec.Class (Step(..), tailRecM)
 import Data.Maybe (Maybe(..))
 import Go.IO (IO)
-import Go.IO.Chan (Chan, capacity, newBufferedChan, send)
-import Go.IO.Chan as Chan
-import Go.IO.Context (Context, isCancelled)
+import Go.IO.Chan (Chan, Polled(..), newBufferedChan, tryReceive, trySend)
+import Go.IO.Context (Context, background, isCancelled)
 import Go.IO.Select (onDone, onReceive, onSend, select2)
+import Go.IO.Semaphore (Semaphore, newSemaphore, size)
+import Go.IO.Semaphore as Semaphore
 
 -- | A Go channel. With room for none, each value waits until it's taken.
 type Handoff a = Chan a
@@ -38,49 +38,49 @@ offer :: forall a. Context -> Handoff a -> a -> IO Boolean
 offer context handoff value = do
   cancelled <- isCancelled context
   if cancelled then pure false
-  else select2
-    (onSend handoff value (pure true))
-    (onDone context (pure false))
+  else do
+    sentAtOnce <- trySend handoff value
+    if sentAtOnce then pure true
+    else select2
+      (onSend handoff value (pure true))
+      (onDone context (pure false))
 
 -- | The next value, waiting until there is one. `Nothing` once the context is done.
 receive :: forall a. Context -> Handoff a -> IO (Maybe a)
-receive context handoff = select2
-  (onReceive handoff pure)
-  (onDone context (pure Nothing))
+receive context handoff = do
+  ready <- tryReceive handoff
+  case ready of
+    Received value -> pure (Just value)
+    _ -> select2
+      (onReceive handoff pure)
+      (onDone context (pure Nothing))
 
--- | A token for each permit taken, in a channel with room for them all.
-type Permits = Chan Unit
+-- | A semaphore with a unit for each permit. Taking several at once waits, without waking, until
+-- | all of them are free: a chunk's worth of permits costs one wait, not one per element.
+type Permits = Semaphore
 
 newPermits :: Int -> IO Permits
-newPermits count = newBufferedChan count
+newPermits count = newSemaphore count
 
 -- | Takes a permit, waiting while all are taken. `false` once the context is done.
 acquire :: Context -> Permits -> IO Boolean
-acquire context permits = offer context permits unit
+acquire context permits = acquireMany context permits 1
 
 release :: Permits -> IO Unit
-release permits = void (Chan.receive permits)
+release permits = releaseMany permits 1
 
--- | Takes `count` permits, one after the other.
+-- | Takes `count` permits at once, waiting until that many are free. `false`, having taken none,
+-- | once the context is done.
 acquireMany :: Context -> Permits -> Int -> IO Boolean
-acquireMany context permits count = tailRecM acquireRemaining count
-  where
-  acquireRemaining remaining
-    | remaining <= 0 = pure (Done true)
-    | otherwise = acquire context permits <#> if _ then Loop (remaining - 1) else Done false
+acquireMany context permits count
+  | count <= 0 = pure true
+  | otherwise = Semaphore.acquire context permits count
 
 releaseMany :: Permits -> Int -> IO Unit
-releaseMany permits count = times count (release permits)
+releaseMany permits count = when (count > 0) (Semaphore.release permits count)
 
 -- | Waits until every permit is back: until every worker is done.
 awaitAllReleased :: Permits -> IO Unit
 awaitAllReleased permits = do
-  times (capacity permits) (send permits unit)
-  times (capacity permits) (release permits)
-
-times :: Int -> IO Unit -> IO Unit
-times count action = tailRecM once count
-  where
-  once remaining
-    | remaining <= 0 = pure (Done unit)
-    | otherwise = action $> Loop (remaining - 1)
+  _ <- Semaphore.acquire background permits (size permits)
+  Semaphore.release permits (size permits)
