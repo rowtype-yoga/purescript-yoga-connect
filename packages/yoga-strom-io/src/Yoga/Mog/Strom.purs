@@ -759,11 +759,20 @@ data Signal err a
 -- | A goroutine pulling a stream, in a scope of its own.
 type Producer ctx err = { scope :: Scope ctx err, stopped :: MVar Unit }
 
+-- | How much of a handoff's room a chunk takes: its elements, so the room bounds how many
+-- | elements wait whatever their chunks, or one, so it bounds how many chunks wait.
+data Weighing = InElements | InChunks
+
+weightOf :: forall a. Weighing -> Array a -> Int
+weightOf weighing chunk = case weighing of
+  InElements -> Array.length chunk
+  InChunks -> 1
+
 -- | Pulls the stream on a goroutine of its own and hands over each chunk, then how it ended. It
 -- | stops at its next handover once its scope is interrupted. The stream's finalizers run on that
 -- | goroutine, and the scope it was started in waits for it when it closes.
-startProducer :: forall ctx err a. Scope ctx err -> Handoff (Signal err a) -> Int -> Strom ctx err a -> Mog ctx err (Producer ctx err)
-startProducer scope handoff source stream = do
+startProducer :: forall ctx err a. Weighing -> Scope ctx err -> Handoff (Signal err a) -> Int -> Strom ctx err a -> Mog ctx err (Producer ctx err)
+startProducer weighing scope handoff source stream = do
   producerScope <- forkScope scope
   stopped <- newEmptyMVar # liftIO
   _ <- addFinalizer scope \_ -> readMVar stopped # liftIO
@@ -790,7 +799,7 @@ startProducer scope handoff source stream = do
     case pulled of
       End -> pure true
       Emit chunk -> do
-        handedOver <- offer (contextOf producerScope) handoff (Array.length chunk) (Pulled source chunk) # liftIO
+        handedOver <- offer (contextOf producerScope) handoff (weightOf weighing chunk) (Pulled source chunk) # liftIO
         if handedOver then handOverAll producerScope pull else pure false
 
   handOver producerScope signal = void (offer (contextOf producerScope) handoff 0 signal # liftIO)
@@ -802,12 +811,12 @@ stopProducer { scope, stopped } = do
   readMVar stopped # liftIO
 
 -- | Reads the streams at the same time, each on a goroutine of its own, through a handoff with
--- | room for `capacity` elements. It ends as the strategy says, and fails as soon as one fails;
--- | either way it stops the others first.
-mergeStreams :: forall ctx err a. Int -> HaltStrategy -> Array (Strom ctx err a) -> Strom ctx err a
-mergeStreams capacity strategy streams = Strom \scope -> do
+-- | room for `capacity` elements or chunks, as `weighing` counts them. It ends as the strategy
+-- | says, and fails as soon as one fails; either way it stops the others first.
+mergeStreams :: forall ctx err a. Weighing -> Int -> HaltStrategy -> Array (Strom ctx err a) -> Strom ctx err a
+mergeStreams weighing capacity strategy streams = Strom \scope -> do
   handoff <- newHandoff capacity # liftIO
-  producers <- forWithIndex streams \source stream -> startProducer scope handoff source stream
+  producers <- forWithIndex streams \source stream -> startProducer weighing scope handoff source stream
   running <- newIORef (Array.length streams) # liftIO
   pure (receiveNext scope handoff producers running)
   where
@@ -846,28 +855,34 @@ buffer capacity stream
   | capacity <= 0 = stream
   | otherwise = inChunksOfAtMost capacity stream # readAheadBy capacity
   where
-  readAheadBy elements readAhead = mergeStreams elements HaltBoth [ readAhead ]
+  readAheadBy elements readAhead = mergeStreams InElements elements HaltBoth [ readAhead ]
+
+-- | How many chunks the merges read ahead of their reader: each side keeps going while what it
+-- | handed over waits, up to this many chunks in all, so neither side sleeps and wakes for every
+-- | chunk. ZIO's merges buffer 16 chunks too.
+mergeReadAhead :: Int
+mergeReadAhead = 16
 
 -- | Both streams at the same time, each on a goroutine of its own, in the order their chunks
--- | come. It ends once both have.
+-- | come, up to `mergeReadAhead` chunks ahead of whoever reads it. It ends once both have.
 merge :: forall ctx err a. Strom ctx err a -> Strom ctx err a -> Strom ctx err a
 merge left right = mergeAll [ left, right ]
 
 mergeAll :: forall ctx err a. Array (Strom ctx err a) -> Strom ctx err a
-mergeAll streams = mergeStreams 0 HaltBoth streams
+mergeAll streams = mergeStreams InChunks mergeReadAhead HaltBoth streams
 
 mergeWith :: forall ctx err a b c. HaltStrategy -> (a -> c) -> (b -> c) -> Strom ctx err a -> Strom ctx err b -> Strom ctx err c
-mergeWith strategy fromLeft fromRight left right = mergeStreams 0 strategy [ map fromLeft left, map fromRight right ]
+mergeWith strategy fromLeft fromRight left right = mergeStreams InChunks mergeReadAhead strategy [ map fromLeft left, map fromRight right ]
 
 -- | `merge`, ending as soon as either ends.
 mergeHaltEither :: forall ctx err a. Strom ctx err a -> Strom ctx err a -> Strom ctx err a
-mergeHaltEither left right = mergeStreams 0 HaltEither [ left, right ]
+mergeHaltEither left right = mergeStreams InChunks mergeReadAhead HaltEither [ left, right ]
 
 mergeHaltLeft :: forall ctx err a. Strom ctx err a -> Strom ctx err a -> Strom ctx err a
-mergeHaltLeft left right = mergeStreams 0 HaltLeft [ left, right ]
+mergeHaltLeft left right = mergeStreams InChunks mergeReadAhead HaltLeft [ left, right ]
 
 mergeHaltRight :: forall ctx err a. Strom ctx err a -> Strom ctx err a -> Strom ctx err a
-mergeHaltRight left right = mergeStreams 0 HaltRight [ left, right ]
+mergeHaltRight left right = mergeStreams InChunks mergeReadAhead HaltRight [ left, right ]
 
 -- | Whichever stream gives a chunk or ends first; the other is stopped.
 race :: forall ctx err a. Strom ctx err a -> Strom ctx err a -> Strom ctx err a
@@ -876,7 +891,7 @@ race left right = raceAll [ left, right ]
 raceAll :: forall ctx err a. Array (Strom ctx err a) -> Strom ctx err a
 raceAll streams = Strom \scope -> do
   handoff <- newHandoff 0 # liftIO
-  producers <- forWithIndex streams \source stream -> startProducer scope handoff source stream
+  producers <- forWithIndex streams \source stream -> startProducer InElements scope handoff source stream
   winner <- newIORef Nothing # liftIO
   finished <- newIORef (Array.null streams) # liftIO
   pure (receiveNext scope handoff producers winner finished)
@@ -942,7 +957,7 @@ mapPar parallelism f stream
         # onAGoroutineOfItsOwn
         # mapChunksM (traverse awaitResult)
   where
-  onAGoroutineOfItsOwn promises = mergeStreams parallelism HaltBoth [ promises ]
+  onAGoroutineOfItsOwn promises = mergeStreams InElements parallelism HaltBoth [ promises ]
 
   startingWorkers upstream = Strom \scope -> do
     permits <- newPermits parallelism # liftIO
@@ -967,7 +982,7 @@ mapPar parallelism f stream
 mapParUnordered :: forall ctx err a b. Int -> (a -> Mog ctx err b) -> Strom ctx err a -> Strom ctx err b
 mapParUnordered parallelism f stream = Strom \scope -> do
   results <- newHandoff parallelism # liftIO
-  producer <- startProducer scope results 0 (inChunksOfAtMost parallelism stream # feedingWorkers results)
+  producer <- startProducer InElements scope results 0 (inChunksOfAtMost parallelism stream # feedingWorkers results)
   running <- newIORef true # liftIO
   pure (receiveNext scope results producer running)
   where
@@ -1029,7 +1044,7 @@ runWorker scope permits work done = do
 forkDrain :: forall ctx err a. Scope ctx err -> Strom ctx err a -> Mog ctx err Unit
 forkDrain scope stream = do
   handoff <- newHandoff 1 # liftIO
-  void (startProducer scope handoff 0 (drained stream))
+  void (startProducer InElements scope handoff 0 (drained stream))
 
 -- | Reads the whole stream when first pulled, and gives nothing.
 drained :: forall ctx err a b. Strom ctx err a -> Strom ctx err b

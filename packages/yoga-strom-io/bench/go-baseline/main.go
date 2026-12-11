@@ -70,9 +70,10 @@ func bufferedTotal(readings []float64) float64 {
 	return total
 }
 
-// Two producers hand chunks of 16 to one reader through an unbuffered channel.
+// Two producers hand chunks of 16 to one reader through a channel with room for 16 chunks, as
+// strom's merge reads ahead.
 func mergedTotal(readings []float64) float64 {
-	chunks := make(chan []float64)
+	chunks := make(chan []float64, 16)
 	half := len(readings) / 2
 	var producers sync.WaitGroup
 	producers.Add(2)
@@ -112,7 +113,7 @@ func cancellableBufferedTotal(readings []float64) float64 {
 func cancellableMergedTotal(readings []float64) float64 {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	chunks := make(chan []float64)
+	chunks := make(chan []float64, 16)
 	half := len(readings) / 2
 	var producers sync.WaitGroup
 	producers.Add(2)

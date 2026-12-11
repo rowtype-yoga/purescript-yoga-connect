@@ -313,6 +313,11 @@ backpressureSpec = describe "backpressure" do
     Array.foldl max 0 leads `shouldSatisfy` (_ >= 4)
     Array.foldl max 0 leads `shouldSatisfy` (_ <= 4 + 1)
 
+  it "lets a merge read ahead by up to 16 chunks, and the one each side waits to hand over" do
+    leads <- leadsOfProducerOverSlowReader (\stream -> Strom.merge stream Strom.empty)
+    Array.foldl max 0 leads `shouldSatisfy` (_ >= 16)
+    Array.foldl max 0 leads `shouldSatisfy` (_ <= 16 + 1)
+
 -- | For each element a slow reader takes, how many more the producer has made by then.
 leadsOfProducerOverSlowReader :: (Stream Unit -> Stream Unit) -> Aff (Array Int)
 leadsOfProducerOverSlowReader between = do
