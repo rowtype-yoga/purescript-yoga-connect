@@ -18,19 +18,19 @@ import Effect.Exception (Error, message)
 import Go.IO (launchIO_)
 import Go.IO.Console (log)
 import Ticker.Service (Ticker)
-import Yoga.Connect.Om (Connection, ConnectError(..), OmIO, client, codeName, connect, liftIO, runOmIO)
-import Yoga.OmIO.Strom as Strom
+import Yoga.Connect.Om (Connection, ConnectError(..), Mog, client, codeName, connect, liftIO, runMog)
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = launchIO_ do
   connection <- connect "http://127.0.0.1:50051" # liftEffect
-  outcome <- runOmIO unit (watchThenTrade connection)
+  outcome <- runMog unit (watchThenTrade connection)
   log (either describeFailure (const "done") outcome)
 
 -- | How a call can fail: as the service says its methods do, or as any call can.
 type Failures = (notFound :: String, failedPrecondition :: String, connectError :: ConnectError)
 
-watchThenTrade :: Connection -> OmIO Unit Failures Unit
+watchThenTrade :: Connection -> Mog Unit Failures Unit
 watchThenTrade connection = do
   let ticker = client @Ticker connection
   say "watching ACME, GLOBEX and INITECH for two seconds"
@@ -97,5 +97,5 @@ padded width text = text <> power " " (width - String.length text)
 leftPadded :: Int -> String -> String
 leftPadded width text = power " " (width - String.length text) <> text
 
-say :: forall ctx err. String -> OmIO ctx err Unit
+say :: forall ctx err. String -> Mog ctx err Unit
 say line = log line # liftIO

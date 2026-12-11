@@ -40,9 +40,9 @@ import Lipgloss.Charmtone as C
 import Lipgloss.Sx (Sx(..))
 import Lipgloss.Sx as Style
 import Type.Proxy (Proxy(..))
-import Yoga.Connect.Om (ConnectError(..), client, codeName, connect, runOmIO)
+import Yoga.Connect.Om (ConnectError(..), client, codeName, connect, runMog)
 import Yoga.Connect.Om as Om
-import Yoga.OmIO.Strom as Strom
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = do
@@ -159,7 +159,7 @@ useCanvas settings gestures arrive = do
 joinInto :: Settings -> Chan Gesture -> Chan Arrival -> Context -> IO (Action Unit)
 joinInto settings gestures arrivals context = do
   connection <- connect settings.address # liftEffect
-  joined <- runOmIO unit do
+  joined <- runMog unit do
     (client @Canvas connection).join (Strom.succeed hello <> Strom.fromChan gestures)
       # Strom.forEachWithin context \scene -> send arrivals (Arrived scene) # Om.liftIO
   send arrivals (Lost (either describeFailure (const "the canvas hung up") joined))

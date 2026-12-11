@@ -21,9 +21,9 @@ import Go.IO (launchIO_)
 import Go.IO.Console (log)
 import Go.IO.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Ticker.Service (Ticker, TradeRejections, Trading, Watching)
-import Yoga.Connect.Om (Handler, Host(..), OmIO, Port(..), ask, createServer, handle, liftIO, listen, registerServiceWith, reject)
-import Yoga.OmIO.Strom (Exit(..), Strom)
-import Yoga.OmIO.Strom as Strom
+import Yoga.Connect.Om (Handler, Host(..), Mog, Port(..), ask, createServer, handle, liftIO, listen, registerServiceWith, reject)
+import Yoga.Mog.Strom (Exit(..), Strom)
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = do
@@ -59,7 +59,7 @@ type Order = { symbol :: String, quantity :: Int, limit :: Number }
 
 type Filled = { symbol :: String, quantity :: Int, price :: Number, position :: Int }
 
-fill :: forall ctx. Market -> Book -> Order -> OmIO ctx TradeRejections Filled
+fill :: forall ctx. Market -> Book -> Order -> Mog ctx TradeRejections Filled
 fill market book { symbol, quantity, limit } = do
   when (isNothing (listingIn market symbol)) do
     reject @"notFound" (symbol <> " isn't listed")
@@ -70,7 +70,7 @@ fill market book { symbol, quantity, limit } = do
   modifyIORef book (Map.insert symbol position) # liftIO
   pure { symbol, quantity, price: limit, position }
 
-holding :: forall ctx err. String -> Book -> OmIO ctx err Int
+holding :: forall ctx err. String -> Book -> Mog ctx err Int
 holding symbol book = readIORef book <#> (Map.lookup symbol >>> fromMaybe 0) # liftIO
 
 -- | A symbol's random walk, a step every `pace`, with its exponential moving average.
@@ -120,7 +120,7 @@ describePositions positions
   | Map.isEmpty positions = "nothing"
   | otherwise = joinWith ", " (Map.toUnfoldable positions <#> \(symbol /\ shares) -> show shares <> " " <> symbol)
 
-sayHowItEnded :: forall ctx err. String -> Exit err -> OmIO ctx err Unit
+sayHowItEnded :: forall ctx err. String -> Exit err -> Mog ctx err Unit
 sayHowItEnded what exit = log (what <> ": " <> howItEnded) # liftIO
   where
   howItEnded = case exit of

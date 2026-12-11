@@ -23,9 +23,9 @@ import Effect.Exception (Error)
 import Go.IO (IO)
 import Go.IO.Chan (Chan, newBufferedChan, receive, send, trySend)
 import Go.IO.Context (Context)
-import Yoga.Connect.Om (ConnectError, client, connect, runOmIO)
+import Yoga.Connect.Om (ConnectError, client, connect, runMog)
 import Yoga.Connect.Om as Om
-import Yoga.OmIO.Strom as Strom
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = runComponent (canvasApp "http://127.0.0.1:50053")
@@ -47,7 +47,7 @@ canvasApp address = component \_ -> do
 drawAlong :: String -> Chan Spot -> Chan Spot -> Context -> IO (Either HungUp Unit)
 drawAlong address mine theirs context = do
   connection <- connect address # liftEffect
-  runOmIO unit ((client @Canvas connection).draw yourCells # Strom.forEachWithin context \{ x, y } -> send theirs (x /\ y) # Om.liftIO)
+  runMog unit ((client @Canvas connection).draw yourCells # Strom.forEachWithin context \{ x, y } -> send theirs (x /\ y) # Om.liftIO)
   where
   yourCells = Strom.fromChan mine <#> \(x /\ y) -> { x, y }
 

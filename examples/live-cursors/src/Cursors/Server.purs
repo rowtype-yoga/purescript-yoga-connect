@@ -35,9 +35,9 @@ import Go.IO.Console (log)
 import Go.IO.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Go.OS (Arg(..), args)
 import Type.Proxy (Proxy(..))
-import Yoga.Connect.Om (BoundAddress, Handler, Host(..), OmIO, Port(..), ask, createServer, handle, liftIO, listen, registerServiceWith, reject, runOmIO)
-import Yoga.OmIO.Strom (Exit, Strom)
-import Yoga.OmIO.Strom as Strom
+import Yoga.Connect.Om (BoundAddress, Handler, Host(..), Mog, Port(..), ask, createServer, handle, liftIO, listen, registerServiceWith, reject, runMog)
+import Yoga.Mog.Strom (Exit, Strom)
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = launchIO_ do
@@ -59,9 +59,9 @@ serveCanvas room port = do
 
 -- | Runs the action every 25 milliseconds, for as long as the server runs.
 everyTick :: IO Unit -> IO Unit
-everyTick action = void (runOmIO unit ticking)
+everyTick action = void (runMog unit ticking)
   where
-  ticking :: OmIO Unit () Unit
+  ticking :: Mog Unit () Unit
   ticking = Strom.every (Milliseconds 25.0) # Strom.forEach \_ -> action # liftIO
 
 -- | Says hello, then moves and draws until the participant hangs up, which is when they leave.
@@ -81,7 +81,7 @@ scenesFor room visit gestures = Strom.mergeHaltLeft doing (Strom.fromChan visit.
   where
   doing = gestures # Strom.mapM (follow room visit) # Strom.filterMap (const Nothing)
 
-follow :: forall ctx. Room -> Visit -> Gesture -> OmIO ctx Failures Unit
+follow :: forall ctx. Room -> Visit -> Gesture -> Mog ctx Failures Unit
 follow room visit = Variant.match
   { hello: \{ name } -> do
       already <- readIORef visit.name # liftIO
@@ -130,7 +130,7 @@ welcome room visit name = do
   bubblesOf canvas = Map.toUnfoldable canvas.speech <#> \(speaker /\ words) -> bubble speaker words
 
 -- | Takes the participant's cursor and what they were saying off the canvas, however they left.
-leave :: forall ctx err. Room -> Visit -> Exit err -> OmIO ctx err Unit
+leave :: forall ctx err. Room -> Visit -> Exit err -> Mog ctx err Unit
 leave room visit _ = do
   named <- readIORef visit.name # liftIO
   for_ named \name -> do

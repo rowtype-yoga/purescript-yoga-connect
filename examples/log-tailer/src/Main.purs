@@ -26,9 +26,9 @@ import Go.IO (IO, launchIO_, threadDelay)
 import Go.IO.Console (log)
 import Go.IO.IORef (newIORef, readIORef, writeIORef)
 import Type.Proxy (Proxy(..))
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom (Exit(..), Failure, Strom)
-import Yoga.OmIO.Strom as Strom
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom (Exit(..), Failure, Strom)
+import Yoga.Mog.Strom as Strom
 
 data Service = Api | Auth | Billing
 
@@ -53,7 +53,7 @@ type Errors = (rotated :: Service)
 main :: Effect Unit
 main = launchIO_ do
   started <- now # liftEffect
-  outcome <- runOmIO unit (Strom.runLast summaryOfTheLogs)
+  outcome <- runMog unit (Strom.runLast summaryOfTheLogs)
   finished <- now # liftEffect
   report outcome (millisecondsBetween started finished)
   where
@@ -111,7 +111,7 @@ summarize lines = { lines: Array.length lines, errors: Array.length errors, mean
   noisiest = maximumBy (comparing errorsFrom) services # fromMaybe Api
   errorsFrom service = Array.length (Array.filter (_.service >>> eq service) errors)
 
-findWhoIsOnCall :: Window -> OmIO Unit Errors (Window /\ OnCall)
+findWhoIsOnCall :: Window -> Mog Unit Errors (Window /\ OnCall)
 findWhoIsOnCall window = threadDelay (Milliseconds 40.0) # liftIO <#> \_ -> window /\ onCallFor window.noisiest
   where
   onCallFor = case _ of

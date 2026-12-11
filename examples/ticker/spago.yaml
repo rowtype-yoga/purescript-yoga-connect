@@ -21,4 +21,4 @@ package:
     - yoga-strom-io
 workspace:
   packageSet:
-    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.8/packages.json
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/9761a0fb491ee49dab1fe485170c1c7e5172aa01/packages.json

@@ -18,7 +18,7 @@ import Go.IO.Chan (Chan, newBufferedChan, trySend)
 import Go.IO.Console (log)
 import Go.IO.IORef (IORef, atomicModifyIORef', newIORef)
 import Yoga.Connect.Om (BidiStream, BoundAddress, Handler, Host(..), Port(..), ask, createServer, handle, liftIO, listen, registerServiceWith)
-import Yoga.OmIO.Strom as Strom
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = launchIO_ do
