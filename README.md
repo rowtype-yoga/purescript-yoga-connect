@@ -50,7 +50,7 @@ type Quote = Message { symbol :: 1 := String, price :: 2 := Number, average :: 3
 
 The numbers are the protocol buffer field numbers, so they stay put when you rename a field. The
 last row of a method is how it can fail, gRPC status codes by name. Handlers `ask` for the request
-and whatever else they need, like routes in yoga-go-http-om:
+and whatever else they need, like routes in yoga-http-mog:
 
 ```purescript
 main = do
@@ -70,10 +70,10 @@ Handlers and clients only ever see plain records: a `Quote` is
 
 | Method | `handle`s |
 | --- | --- |
-| `Unary req res err` | `OmIO { request :: req \| ctx } err res` |
-| `ServerStream req res err` | `OmIO { request :: req \| ctx } err (Strom (Record ctx) err res)` |
-| `ClientStream req res err` | `OmIO { requests :: Strom (Record ctx) err req \| ctx } err res` |
-| `BidiStream req res err` | `OmIO { requests :: Strom (Record ctx) err req \| ctx } err (Strom (Record ctx) err res)` |
+| `Unary req res err` | `Mog { request :: req \| ctx } err res` |
+| `ServerStream req res err` | `Mog { request :: req \| ctx } err (Strom (Record ctx) err res)` |
+| `ClientStream req res err` | `Mog { requests :: Strom (Record ctx) err req \| ctx } err res` |
+| `BidiStream req res err` | `Mog { requests :: Strom (Record ctx) err req \| ctx } err (Strom (Record ctx) err res)` |
 
 An error doesn't have to be a gRPC code. Any label works, with any value a field can have:
 
@@ -139,7 +139,7 @@ workspace:
     url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261126.8/packages.json
 ```
 
-You need googoo 0.1.18-go.5 or newer (`brew install spago i-am-the-slime/tap/googoo`) and Go 1.27.
+You need googoo 0.1.19-go.6 or newer (`brew install spago i-am-the-slime/tap/googoo`) and Go 1.27.
 `protoc-gen-purescript` comes with yoga-protobuf, its README says how to build it.
 
 ## Server
@@ -153,7 +153,7 @@ main = do
     bound <- listen { host: Host "127.0.0.1", port: Port 50051 } server
     log ("listening on " <> show bound.port)
 
-sayHello :: forall ctx. HelloRequest -> OmIO ctx (invalidArgument :: String) HelloReply
+sayHello :: forall ctx. HelloRequest -> Mog ctx (invalidArgument :: String) HelloReply
 sayHello { name }
   | name == "" = reject @"invalidArgument" "say who you are"
   | otherwise = pure { message: "Hello, " <> name <> "!" }
@@ -161,7 +161,7 @@ sayHello { name }
 listGreetings :: forall ctx. ListRequest -> Strom ctx () Greeting
 listGreetings { name, count } = Strom.range 1 (count + 1) # map \index -> { index, text: name }
 
-greetEveryone :: forall ctx. Strom ctx () HelloRequest -> OmIO ctx () HelloReply
+greetEveryone :: forall ctx. Strom ctx () HelloRequest -> Mog ctx () HelloReply
 greetEveryone people = do
   names <- people # map _.name # Strom.runCollect
   pure { message: "Hello, " <> String.joinWith " and " names <> "!" }
@@ -173,12 +173,12 @@ chat incoming = Strom.mergeHaltLeft (incoming # map answer) heartbeats
 
 | Method | Handler |
 | --- | --- |
-| `Unary req res` | `req -> OmIO ctx err res` |
+| `Unary req res` | `req -> Mog ctx err res` |
 | `ServerStream req res` | `req -> Strom ctx err res` |
-| `ClientStream req res` | `Strom ctx err req -> OmIO ctx err res` |
+| `ClientStream req res` | `Strom ctx err req -> Mog ctx err res` |
 | `BidiStream req res` | `Strom ctx err req -> Strom ctx err res` |
 
-- Handlers run in `OmIO` (from yoga-go-http-om) on the call's own goroutine. No `Aff`.
+- Handlers run in `Mog` (from mog) on the call's own goroutine. No `Aff`.
 - `serveWith context` hands them a context they `ask` for.
 - A handler's error row names the status codes it rejects with: `notFound`, `permissionDenied`
   and so on, one label per gRPC code, each with its message. `reject @"notFound" "no such user"`
@@ -190,7 +190,7 @@ chat incoming = Strom.mergeHaltLeft (incoming # map answer) heartbeats
 ## Client
 
 ```purescript
-talkTo :: Connection -> OmIO Unit (connectError :: ConnectError) Unit
+talkTo :: Connection -> Mog Unit (connectError :: ConnectError) Unit
 talkTo connection = do
   let greeterClient = client greeter connection
   reply <- greeterClient.sayHello { name: "Ada" }
@@ -204,8 +204,8 @@ talkTo connection = do
 
 ## Streams
 
-Streams are `Yoga.OmIO.Strom`, from `packages/yoga-strom-io`: pulled in chunks, like ZIO's
-`ZStream`, in `OmIO`. Nothing is read before someone pulls, so a slow client slows the handler
+Streams are `Yoga.Mog.Strom`, from `packages/yoga-strom-io`: pulled in chunks, like ZIO's
+`ZStream`, in `Mog`. Nothing is read before someone pulls, so a slow client slows the handler
 down: `Send` blocks while HTTP/2 flow control says the client can't take more.
 
 A streaming call lives as long as its stream:

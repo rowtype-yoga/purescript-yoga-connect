@@ -24,7 +24,7 @@ package:
     - variant: ">=8.0.0 <9.0.0"
     - yoga-connect: "*"
     - yoga-connect-go: "*"
-    - yoga-go-http-om: "*"
+    - mog: "*"
     - yoga-protobuf: "*"
     - yoga-strom-io: "*"
   run:

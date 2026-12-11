@@ -1,7 +1,7 @@
 package:
   name: yoga-connect-go
   description: gRPC servers and clients on Go through Iris, derived from
-    yoga-connect's service rows, with OmIO handlers and Strom streams
+    yoga-connect's service rows, with Mog handlers and Strom streams
   dependencies:
     - arrays: ">=7.3.1 <8.0.0"
     - datetime: ">=6.1.1 <7.0.0"
@@ -10,6 +10,7 @@ package:
     - exceptions: ">=6.1.1 <7.0.0"
     - go-io: "*"
     - maybe: ">=6.0.1 <7.0.0"
+    - mog: "*"
     - prelude: ">=6.0.3 <7.0.0"
     - record: ">=4.0.1 <5.0.0"
     - transformers: ">=6.1.1 <7.0.0"
@@ -17,11 +18,11 @@ package:
     - type-equality: ">=4.0.2 <5.0.0"
     - variant: ">=8.0.0 <9.0.0"
     - yoga-connect: "*"
-    - yoga-go-http-om: "*"
+    - yoga-http-mog: "*"
     - yoga-protobuf: "*"
     - yoga-strom-io: "*"
   publish:
-    version: 0.4.0
+    version: 0.5.0
     license: MIT
     location:
       githubOwner: rowtype-yoga

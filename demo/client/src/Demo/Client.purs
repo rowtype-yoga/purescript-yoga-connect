@@ -18,18 +18,18 @@ import Demo.Proto.Greeter.V1.Greeter (greeter)
 import Type.Proxy (Proxy(..))
 import Yoga.Connect.Client (Connection, client, connect)
 import Yoga.Connect.Status (ConnectError)
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom as Strom
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = launchIO_ do
   connection <- connect "http://127.0.0.1:50051" # liftEffect
-  outcome <- runOmIO unit (talkTo connection)
+  outcome <- runMog unit (talkTo connection)
   case outcome of
     Left failure -> log ("the demo failed: " <> describe failure)
     Right _ -> log "done"
 
-talkTo :: Connection -> OmIO Unit (connectError :: ConnectError) Unit
+talkTo :: Connection -> Mog Unit (connectError :: ConnectError) Unit
 talkTo connection = do
   let greeterClient = client greeter connection
 
@@ -65,7 +65,7 @@ talkTo connection = do
         say ("client: " <> text)
         pure { from: "client", text }
 
-say :: forall ctx err. String -> OmIO ctx err Unit
+say :: forall ctx err. String -> Mog ctx err Unit
 say line = log line # liftIO
 
 describe :: Variant (exception :: Error, connectError :: ConnectError) -> String

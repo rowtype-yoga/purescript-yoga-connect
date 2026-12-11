@@ -7,7 +7,7 @@
 -- |
 -- | Scopes nest. A child closes with its parent, as `Interrupted`, unless it closed before.
 -- | Scopes are safe to share between goroutines.
-module Yoga.OmIO.Strom.Scope
+module Yoga.Mog.Strom.Scope
   ( Scope
   , Exit(..)
   , Failure
@@ -48,8 +48,8 @@ import Go.IO (IO)
 import Go.IO as IO
 import Go.IO.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Type.Proxy (Proxy(..))
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom.Context (CancelContext, Context, background, cancel, deadlinePassed, isDone, sleepUnlessDone, withCancel, withTimeout)
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom.Context (CancelContext, Context, background, cancel, deadlinePassed, isDone, sleepUnlessDone, withCancel, withTimeout)
 
 newtype Scope ctx err = Scope
   { context :: Context
@@ -74,7 +74,7 @@ data Finalizers ctx err
   = Open FinalizerKey (Array (Registered ctx err))
   | Closed
 
-data Registered ctx err = Registered FinalizerKey (Exit err -> OmIO ctx err Unit)
+data Registered ctx err = Registered FinalizerKey (Exit err -> Mog ctx err Unit)
 
 -- | Says which finalizer to remove.
 newtype FinalizerKey = FinalizerKey Int
@@ -82,11 +82,11 @@ newtype FinalizerKey = FinalizerKey Int
 derive instance Eq FinalizerKey
 
 -- | Runs the action in a new scope and closes it afterwards, however the action ends.
-scoped :: forall ctx err a. (Scope ctx err -> OmIO ctx err a) -> OmIO ctx err a
+scoped :: forall ctx err a. (Scope ctx err -> Mog ctx err a) -> Mog ctx err a
 scoped use = scopedWithin background use
 
 -- | `scoped`, in a scope that is interrupted once the outside context is done: a gRPC call's.
-scopedWithin :: forall ctx err a. Context -> (Scope ctx err -> OmIO ctx err a) -> OmIO ctx err a
+scopedWithin :: forall ctx err a. Context -> (Scope ctx err -> Mog ctx err a) -> Mog ctx err a
 scopedWithin outside use = do
   scope <- newScope outside # liftIO
   outcome <- attempt (use scope)
@@ -99,7 +99,7 @@ scopedWithin outside use = do
     Left failure -> exitAfter scope failure
 
 -- | `Interrupted` if the failure comes from the scope being interrupted, `Failed` otherwise.
-exitAfter :: forall ctx err. Scope ctx err -> Failure err -> OmIO ctx err (Exit err)
+exitAfter :: forall ctx err. Scope ctx err -> Failure err -> Mog ctx err (Exit err)
 exitAfter scope failure = do
   stopped <- isInterrupted scope
   pure if stopped || isInterruption failure then Interrupted else Failed failure
@@ -116,26 +116,26 @@ scopeWith context cancelContext = do
   pure (Scope { context, cancelContext, finalizers, detachFromParent })
 
 -- | A child of the scope: it closes with its parent, unless it closed before.
-forkScope :: forall ctx err. Scope ctx err -> OmIO ctx err (Scope ctx err)
+forkScope :: forall ctx err. Scope ctx err -> Mog ctx err (Scope ctx err)
 forkScope parent = do
   child <- newScope (contextOf parent) # liftIO
   adopt parent child
 
 -- | A child that is interrupted by itself after the duration.
-forkScopeWithTimeout :: forall ctx err. Milliseconds -> Scope ctx err -> OmIO ctx err (Scope ctx err)
+forkScopeWithTimeout :: forall ctx err. Milliseconds -> Scope ctx err -> Mog ctx err (Scope ctx err)
 forkScopeWithTimeout duration parent = do
   context /\ cancelContext <- withTimeout duration (contextOf parent) # liftIO
   child <- scopeWith context cancelContext # liftIO
   adopt parent child
 
-adopt :: forall ctx err. Scope ctx err -> Scope ctx err -> OmIO ctx err (Scope ctx err)
+adopt :: forall ctx err. Scope ctx err -> Scope ctx err -> Mog ctx err (Scope ctx err)
 adopt parent child@(Scope { detachFromParent }) = do
   key <- addFinalizer parent \_ -> closeScope Interrupted child
   writeIORef detachFromParent (removeFinalizer parent key) # liftIO
   pure child
 
 -- | Runs the finalizer when the scope closes. If it closed already, runs it right away.
-addFinalizer :: forall ctx err. Scope ctx err -> (Exit err -> OmIO ctx err Unit) -> OmIO ctx err FinalizerKey
+addFinalizer :: forall ctx err. Scope ctx err -> (Exit err -> Mog ctx err Unit) -> Mog ctx err FinalizerKey
 addFinalizer (Scope { finalizers }) finalize = do
   added <- atomicModifyIORef' finalizers register # liftIO
   case added of
@@ -159,7 +159,7 @@ removeFinalizer (Scope { finalizers }) key = atomicModifyIORef' finalizers (\sta
 
 -- | Cancels the scope's context and runs its finalizers, last added first, each to the end even
 -- | if one fails; then fails with the first failure. Closing a closed scope does nothing.
-closeScope :: forall ctx err. Exit err -> Scope ctx err -> OmIO ctx err Unit
+closeScope :: forall ctx err. Exit err -> Scope ctx err -> Mog ctx err Unit
 closeScope exit (Scope { cancelContext, finalizers, detachFromParent }) = do
   state <- atomicModifyIORef' finalizers (\state -> Closed /\ state) # liftIO
   case state of
@@ -180,10 +180,10 @@ closeScope exit (Scope { cancelContext, finalizers, detachFromParent }) = do
 interrupt :: forall ctx err. Scope ctx err -> IO Unit
 interrupt (Scope { cancelContext }) = cancel cancelContext
 
-isInterrupted :: forall ctx err. Scope ctx err -> OmIO ctx err Boolean
+isInterrupted :: forall ctx err. Scope ctx err -> Mog ctx err Boolean
 isInterrupted scope = isDone (contextOf scope) # liftIO
 
-deadlinePassedIn :: forall ctx err. Scope ctx err -> OmIO ctx err Boolean
+deadlinePassedIn :: forall ctx err. Scope ctx err -> Mog ctx err Boolean
 deadlinePassedIn scope = deadlinePassed (contextOf scope) # liftIO
 
 -- | The context to hand to Go calls made for the scope, such as a gRPC call.
@@ -191,12 +191,12 @@ contextOf :: forall ctx err. Scope ctx err -> Context
 contextOf (Scope { context }) = context
 
 -- | Waits the duration, and fails with `interrupted` as soon as the scope is.
-sleep :: forall ctx err. Scope ctx err -> Milliseconds -> OmIO ctx err Unit
+sleep :: forall ctx err. Scope ctx err -> Milliseconds -> Mog ctx err Unit
 sleep scope duration = do
   slept <- sleepUnlessDone (contextOf scope) duration # liftIO
   unless slept (throwError interrupted)
 
-throwIfInterrupted :: forall ctx err. Scope ctx err -> OmIO ctx err Unit
+throwIfInterrupted :: forall ctx err. Scope ctx err -> Mog ctx err Unit
 throwIfInterrupted scope = do
   stopped <- isInterrupted scope
   when stopped (throwError interrupted)
@@ -216,8 +216,8 @@ isInterruption = Variant.on (Proxy :: Proxy "exception") (\thrown -> message thr
 
 -- | The action's outcome, with whatever it throws in `IO`, such as a panic in Go, as an
 -- | `exception`.
-attempt :: forall ctx err a. OmIO ctx err a -> OmIO ctx err (Either (Failure err) a)
+attempt :: forall ctx err a. Mog ctx err a -> Mog ctx err (Either (Failure err) a)
 attempt action = do
   context <- ask
-  outcome <- IO.try (runOmIO context action) # liftIO
+  outcome <- IO.try (runMog context action) # liftIO
   pure (either (Left <<< Variant.inj (Proxy :: Proxy "exception")) identity outcome)

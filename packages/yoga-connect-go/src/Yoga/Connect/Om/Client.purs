@@ -7,9 +7,9 @@
 -- |
 -- | | Method | Client function |
 -- | | --- | --- |
--- | | `Unary req res err` | `req -> OmIO ctx failing res` |
+-- | | `Unary req res err` | `req -> Mog ctx failing res` |
 -- | | `ServerStream req res err` | `req -> Strom ctx failing res` |
--- | | `ClientStream req res err` | `Strom ctx failing req -> OmIO ctx failing res` |
+-- | | `ClientStream req res err` | `Strom ctx failing req -> Mog ctx failing res` |
 -- | | `BidiStream req res err` | `Strom ctx failing req -> Strom ctx failing res` |
 -- |
 -- | `failing` is the caller's error row, `(connectError :: ConnectError | …)`, and it has the
@@ -44,10 +44,10 @@ import Yoga.Connect.Schema (class ServiceType, BidiStream, ClientStream, ServerS
 import Yoga.Connect.Service as Connect
 import Yoga.Connect.Rejection (class Rejections, RejectionCodec, rejections)
 import Yoga.Connect.Status (ConnectError(..))
-import Yoga.Go.HTTP.OmIO (OmIO)
-import Yoga.OmIO.Strom (Strom)
-import Yoga.OmIO.Strom as Strom
-import Yoga.OmIO.Strom.Context (Context, background)
+import Mog (Mog)
+import Yoga.Mog.Strom (Strom)
+import Yoga.Mog.Strom as Strom
+import Yoga.Mog.Strom.Context (Context, background)
 
 -- | A function for each method of the service, whose calls have no deadline.
 client
@@ -102,12 +102,12 @@ class TypedClient method ctx err function | method ctx err -> function where
 instance
   ( MethodMessage request plainRequest
   , MethodMessage response plainResponse
-  , ClientMethod (Connect.Unary plainRequest plainResponse) ctx err (plainRequest -> OmIO ctx (Failing err) plainResponse)
+  , ClientMethod (Connect.Unary plainRequest plainResponse) ctx err (plainRequest -> Mog ctx (Failing err) plainResponse)
   , RowToList errors labels
   , Rejections labels plainErrors
   , Row.Union plainErrors others (exception :: Error | Failing err)
   ) =>
-  TypedClient (Unary request response errors) ctx err (plainRequest -> OmIO ctx (Failing err) plainResponse) where
+  TypedClient (Unary request response errors) ctx err (plainRequest -> Mog ctx (Failing err) plainResponse) where
   typedClient _ ctx err context procedure connection request =
     catchError (call request) (throwError <<< typedFailure (rejections (Proxy :: Proxy labels)))
     where
@@ -130,12 +130,12 @@ instance
 instance
   ( MethodMessage request plainRequest
   , MethodMessage response plainResponse
-  , ClientMethod (Connect.ClientStream plainRequest plainResponse) ctx err (Strom ctx (Failing err) plainRequest -> OmIO ctx (Failing err) plainResponse)
+  , ClientMethod (Connect.ClientStream plainRequest plainResponse) ctx err (Strom ctx (Failing err) plainRequest -> Mog ctx (Failing err) plainResponse)
   , RowToList errors labels
   , Rejections labels plainErrors
   , Row.Union plainErrors others (exception :: Error | Failing err)
   ) =>
-  TypedClient (ClientStream request response errors) ctx err (Strom ctx (Failing err) plainRequest -> OmIO ctx (Failing err) plainResponse) where
+  TypedClient (ClientStream request response errors) ctx err (Strom ctx (Failing err) plainRequest -> Mog ctx (Failing err) plainResponse) where
   typedClient _ ctx err context procedure connection requests =
     catchError (call requests) (throwError <<< typedFailure (rejections (Proxy :: Proxy labels)))
     where

@@ -1,4 +1,4 @@
-module Test.Yoga.OmIO.StromSpec where
+module Test.Yoga.Mog.StromSpec where
 
 import Prelude
 
@@ -19,18 +19,18 @@ import Go.IO.IORef (IORef, atomicModifyIORef', modifyIORef, newIORef, readIORef)
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (fail, shouldEqual, shouldSatisfy)
 import Type.Proxy (Proxy(..))
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom (Exit(..), Failure, Strom)
-import Yoga.OmIO.Strom as Strom
-import Yoga.OmIO.Strom.Context (background, cancel, withCancel)
-import Yoga.OmIO.Strom.Schedule as Schedule
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom (Exit(..), Failure, Strom)
+import Yoga.Mog.Strom as Strom
+import Yoga.Mog.Strom.Context (background, cancel, withCancel)
+import Yoga.Mog.Strom.Schedule as Schedule
 
 type Stream a = Strom Unit (boom :: String) a
 
-type Om a = OmIO Unit (boom :: String) a
+type Om a = Mog Unit (boom :: String) a
 
 spec :: Spec Unit
-spec = describe "Yoga.OmIO.Strom" do
+spec = describe "Yoga.Mog.Strom" do
   chunkSpec
   combinatorSpec
   failureSpec
@@ -105,7 +105,7 @@ combinatorSpec = describe "making and changing streams" do
   it "sends each element to a sink that adds it to an IORef" do
     total <- toAff do
       sent <- newIORef 0
-      _ <- runOmIO unit (sendTripled \tripled -> modifyIORef sent (_ + tripled) # liftIO)
+      _ <- runMog unit (sendTripled \tripled -> modifyIORef sent (_ + tripled) # liftIO)
       readIORef sent
     total `shouldEqual` (Array.range 0 4999 <#> (_ * 3) # Array.foldl (+) 0)
 
@@ -224,7 +224,7 @@ interruptionSpec = describe "interruption" do
     outcome <- toAff do
       context /\ cancelContext <- withCancel background
       _ <- forkIO (threadDelay (Milliseconds 30.0) *> cancel cancelContext)
-      runOmIO unit do
+      runMog unit do
         Strom.every (Milliseconds 5.0)
           # Strom.onExit (recordExit log "ticks")
           # Strom.forEachWithin context (\_ -> pure unit)
@@ -347,7 +347,7 @@ chunkSizesOf :: forall a. Stream a -> Aff (Array Int)
 chunkSizesOf stream = map Array.length <$> chunksOf stream
 
 run :: forall a. Om a -> Aff (Either String a)
-run computation = lmap describeFailure <$> toAff (runOmIO unit computation)
+run computation = lmap describeFailure <$> toAff (runMog unit computation)
 
 boom :: String -> Failure (boom :: String)
 boom = Variant.inj (Proxy :: Proxy "boom")
@@ -362,10 +362,10 @@ type Log = IORef (Array String)
 newLog :: Aff Log
 newLog = newIORef [] # toAff
 
-record :: forall ctx err. Log -> String -> OmIO ctx err Unit
+record :: forall ctx err. Log -> String -> Mog ctx err Unit
 record log entry = atomicModifyIORef' log (\entries -> Array.snoc entries entry /\ unit) # liftIO
 
-recordExit :: forall ctx err. Log -> String -> Exit err -> OmIO ctx err Unit
+recordExit :: forall ctx err. Log -> String -> Exit err -> Mog ctx err Unit
 recordExit log name exit = record log (name <> " " <> describeExit exit)
   where
   describeExit = case _ of
@@ -381,10 +381,10 @@ type Counter = IORef Int
 newCounter :: Aff Counter
 newCounter = newIORef 0 # toAff
 
-increment :: forall ctx err. Counter -> OmIO ctx err Int
+increment :: forall ctx err. Counter -> Mog ctx err Int
 increment counter = atomicModifyIORef' counter (\count -> (count + 1) /\ (count + 1)) # liftIO
 
-current :: forall ctx err. Counter -> OmIO ctx err Int
+current :: forall ctx err. Counter -> Mog ctx err Int
 current counter = readIORef counter # liftIO
 
 countOf :: Counter -> Aff Int
@@ -402,7 +402,7 @@ newWorkload = do
   most <- newCounter
   pure { atWork, most }
 
-work :: forall ctx err. Workload -> Int -> OmIO ctx err Int
+work :: forall ctx err. Workload -> Int -> Mog ctx err Int
 work { atWork, most } n = do
   working <- increment atWork
   atomicModifyIORef' most (\before -> max before working /\ unit) # liftIO

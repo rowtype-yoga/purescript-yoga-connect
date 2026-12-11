@@ -1,7 +1,7 @@
 -- | How goroutines of one stream pass chunks to each other, and how many of them may work at once,
 -- | waiting no longer than their context lets them: go-io's channels, in a select with the
 -- | context's `done`.
-module Yoga.OmIO.Strom.Handoff
+module Yoga.Mog.Strom.Handoff
   ( Handoff
   , newHandoff
   , offer

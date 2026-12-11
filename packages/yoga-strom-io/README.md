@@ -1,10 +1,10 @@
 # yoga-strom-io
 
-Streams in `OmIO` on Go, after ZIO's `ZStream`. You pull them in chunks. They fail with the errors
+Streams in `Mog` on Go, after ZIO's `ZStream`. You pull them in chunks. They fail with the errors
 of your Om row, clean up after themselves, and stop when Go's `context.Context` says so.
 
 ```purescript
-import Yoga.OmIO.Strom as Strom
+import Yoga.Mog.Strom as Strom
 
 Strom.range 0 1000000
   # map (_ * 3)

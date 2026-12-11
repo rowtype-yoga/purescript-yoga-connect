@@ -6,7 +6,7 @@
 -- |
 -- | waits 10, 20, 40, 80 and 160 ms, and gives up after the fifth time. `<>` goes on while both
 -- | go on, and waits the longer of the two.
-module Yoga.OmIO.Strom.Schedule
+module Yoga.Mog.Strom.Schedule
   ( Schedule
   , delayBefore
   , forever

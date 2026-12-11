@@ -9,9 +9,9 @@
 -- |
 -- | | Method | Client function |
 -- | | --- | --- |
--- | | `Unary req res` | `req -> OmIO ctx err res` |
+-- | | `Unary req res` | `req -> Mog ctx err res` |
 -- | | `ServerStream req res` | `req -> Strom ctx err res` |
--- | | `ClientStream req res` | `Strom ctx err req -> OmIO ctx err res` |
+-- | | `ClientStream req res` | `Strom ctx err req -> Mog ctx err res` |
 -- | | `BidiStream req res` | `Strom ctx err req -> Strom ctx err res` |
 -- |
 -- | where `err` has `connectError :: ConnectError`, which is how a call fails. A streaming call
@@ -50,11 +50,11 @@ import Record.Builder as Builder
 import Type.Proxy (Proxy(..))
 import Yoga.Connect.Service (BidiStream(..), ClientStream(..), Service, ServerStream(..), Unary(..), methodsOf)
 import Yoga.Connect.Status (Code(..), ConnectError(..), codeFromNumber)
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO)
-import Yoga.OmIO.Strom (Exit(..), Scope, Step(..), Strom, addFinalizer, contextOf)
-import Yoga.OmIO.Strom as Strom
-import Yoga.OmIO.Strom.Context (Context, background)
-import Yoga.OmIO.Strom.Scope (isInterruption, throwIfInterrupted)
+import Mog (Mog, liftIO)
+import Yoga.Mog.Strom (Exit(..), Scope, Step(..), Strom, addFinalizer, contextOf)
+import Yoga.Mog.Strom as Strom
+import Yoga.Mog.Strom.Context (Context, background)
+import Yoga.Mog.Strom.Scope (isInterruption, throwIfInterrupted)
 import Yoga.Protobuf.Bytes (Bytes)
 import Yoga.Protobuf.Codec (Codec)
 import Yoga.Protobuf.Codec as Codec
@@ -126,7 +126,7 @@ instance
 class ClientMethod method ctx (err :: Row Type) function | method ctx err -> function where
   clientMethod :: Proxy ctx -> Proxy err -> Context -> method -> Connection -> function
 
-instance ClientMethod (Unary request response) ctx err (request -> OmIO ctx (Failing err) response) where
+instance ClientMethod (Unary request response) ctx err (request -> Mog ctx (Failing err) response) where
   clientMethod _ _ context (Unary method) connection request = do
     reply <- IO (runEffectFn6 callUnaryImpl failedWith Right context connection method.procedure (Codec.encode method.request request)) # liftIO
     case reply of
@@ -144,7 +144,7 @@ instance ClientMethod (ServerStream request response) ctx err (request -> Strom 
 
 -- | The requests are read within the context too: once it's done, reading them stops and the call
 -- | fails as the server saw it end, with `DeadlineExceeded` or `Canceled`.
-instance ClientMethod (ClientStream request response) ctx err (Strom ctx (Failing err) request -> OmIO ctx (Failing err) response) where
+instance ClientMethod (ClientStream request response) ctx err (Strom ctx (Failing err) request -> Mog ctx (Failing err) response) where
   clientMethod _ _ context (ClientStream method) connection outgoing = do
     call <- IO (runEffectFn3 openClientStreamImpl context connection method.procedure) # liftIO
     sent <- try (outgoing # Strom.mapM (sendTo call method.request) # Strom.takeWhile identity # Strom.forEachWithin context (\_ -> pure unit))
@@ -186,7 +186,7 @@ instance ClientMethod (BidiStream request response) ctx err (Strom ctx (Failing 
       Interrupted -> pure unit
 
 -- | The next response, a chunk each. Once the scope is interrupted, so is the stream.
-receiveNext :: forall ctx err response. Scope ctx (Failing err) -> Call -> Codec response -> OmIO ctx (Failing err) (Step response)
+receiveNext :: forall ctx err response. Scope ctx (Failing err) -> Call -> Codec response -> Mog ctx (Failing err) (Step response)
 receiveNext scope call codec = do
   received <- IO (runEffectFn1 receiveImpl call) # liftIO
   if received then do
@@ -200,14 +200,14 @@ receiveNext scope call codec = do
       Left failure -> throwError (connectError failure)
       Right _ -> pure End
 
-closeCall :: forall ctx err. Call -> OmIO ctx err Unit
+closeCall :: forall ctx err. Call -> Mog ctx err Unit
 closeCall call = IO (runEffectFn1 closeImpl call) # liftIO
 
 -- | Sends the request, and says whether the server is still there to take more.
-sendTo :: forall ctx err request. Call -> Codec request -> request -> OmIO ctx err Boolean
+sendTo :: forall ctx err request. Call -> Codec request -> request -> Mog ctx err Boolean
 sendTo call codec request = IO (Codec.encodeEffect codec request >>= runEffectFn2 sendImpl call) # liftIO
 
-decodeResponse :: forall ctx err response. Codec response -> Bytes -> OmIO ctx (Failing err) response
+decodeResponse :: forall ctx err response. Codec response -> Bytes -> Mog ctx (Failing err) response
 decodeResponse codec bytes = case Codec.decode codec bytes of
   Left problem -> throwError (connectError (ConnectError { code: Internal, message: "the response doesn't decode: " <> show problem, details: [] }))
   Right response -> pure response

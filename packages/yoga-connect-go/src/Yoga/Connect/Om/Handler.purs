@@ -11,10 +11,10 @@
 -- |
 -- | | Method | `handle`s |
 -- | | --- | --- |
--- | | `Unary req res err` | `OmIO { request :: req \| ctx } err res` |
--- | | `ServerStream req res err` | `OmIO { request :: req \| ctx } err (Strom (Record ctx) err res)` |
--- | | `ClientStream req res err` | `OmIO { requests :: Strom (Record ctx) err req \| ctx } err res` |
--- | | `BidiStream req res err` | `OmIO { requests :: Strom (Record ctx) err req \| ctx } err (Strom (Record ctx) err res)` |
+-- | | `Unary req res err` | `Mog { request :: req \| ctx } err res` |
+-- | | `ServerStream req res err` | `Mog { request :: req \| ctx } err (Strom (Record ctx) err res)` |
+-- | | `ClientStream req res err` | `Mog { requests :: Strom (Record ctx) err req \| ctx } err res` |
+-- | | `BidiStream req res err` | `Mog { requests :: Strom (Record ctx) err req \| ctx } err (Strom (Record ctx) err res)` |
 -- |
 -- | where `req` and `res` are the plain records of the message types and `err` is the method's
 -- | error row: `reject @"notFound" "no such symbol"` fails the call with `NOT_FOUND`. A response
@@ -53,10 +53,10 @@ import Yoga.Connect.Schema (class ServiceMethods, class ServiceType, BidiStream,
 import Yoga.Connect.Rejection (class Rejections, rejections)
 import Yoga.Connect.Server (Server, describe, serveRejecting)
 import Yoga.Connect.Service as Connect
-import Yoga.Go.HTTP.Om.API (class PickFields, pickFields)
-import Yoga.Go.HTTP.OmIO (OmIO(..))
-import Yoga.OmIO.Strom (Strom)
-import Yoga.OmIO.Strom as Strom
+import Yoga.HTTP.Mog.API (class PickFields, pickFields)
+import Mog (Mog(..))
+import Yoga.Mog.Strom (Strom)
+import Yoga.Mog.Strom as Strom
 
 -- | The handler of a method, once it has the context it asks for: `(market :: Market)`.
 newtype Handler :: Type -> Row Type -> Type
@@ -77,7 +77,7 @@ instance
   , Row.Lacks "request" ctx
   , Row.Cons "request" plainRequest ctx withRequest
   ) =>
-  Handle (Unary request response errors) ctx (OmIO (Record withRequest) plainErrors plainResponse) where
+  Handle (Unary request response errors) ctx (Mog (Record withRequest) plainErrors plainResponse) where
   handle body = Handler \dependencies procedure ->
     serveRejecting (rejections (Proxy :: Proxy labels)).encode dependencies (Connect.unary procedure (methodCodec (Proxy :: Proxy request)) (methodCodec (Proxy :: Proxy response))) answer
     where
@@ -91,7 +91,7 @@ instance
   , Row.Lacks "request" ctx
   , Row.Cons "request" plainRequest ctx withRequest
   ) =>
-  Handle (ServerStream request response errors) ctx (OmIO (Record withRequest) plainErrors (Strom (Record ctx) plainErrors plainResponse)) where
+  Handle (ServerStream request response errors) ctx (Mog (Record withRequest) plainErrors (Strom (Record ctx) plainErrors plainResponse)) where
   handle body = Handler \dependencies procedure ->
     serveRejecting (rejections (Proxy :: Proxy labels)).encode dependencies (Connect.serverStream procedure (methodCodec (Proxy :: Proxy request)) (methodCodec (Proxy :: Proxy response))) answer
     where
@@ -105,7 +105,7 @@ instance
   , Row.Lacks "requests" ctx
   , Row.Cons "requests" (Strom (Record ctx) plainErrors plainRequest) ctx withRequests
   ) =>
-  Handle (ClientStream request response errors) ctx (OmIO (Record withRequests) plainErrors plainResponse) where
+  Handle (ClientStream request response errors) ctx (Mog (Record withRequests) plainErrors plainResponse) where
   handle body = Handler \dependencies procedure ->
     serveRejecting (rejections (Proxy :: Proxy labels)).encode dependencies (Connect.clientStream procedure (methodCodec (Proxy :: Proxy request)) (methodCodec (Proxy :: Proxy response))) answer
     where
@@ -119,7 +119,7 @@ instance
   , Row.Lacks "requests" ctx
   , Row.Cons "requests" (Strom (Record ctx) plainErrors plainRequest) ctx withRequests
   ) =>
-  Handle (BidiStream request response errors) ctx (OmIO (Record withRequests) plainErrors (Strom (Record ctx) plainErrors plainResponse)) where
+  Handle (BidiStream request response errors) ctx (Mog (Record withRequests) plainErrors (Strom (Record ctx) plainErrors plainResponse)) where
   handle body = Handler \dependencies procedure ->
     serveRejecting (rejections (Proxy :: Proxy labels)).encode dependencies (Connect.bidiStream procedure (methodCodec (Proxy :: Proxy request)) (methodCodec (Proxy :: Proxy response))) answer
     where
@@ -132,15 +132,15 @@ reject payload = throwError (Variant.inj (Proxy :: Proxy label) payload)
 
 -- | Runs what needs only the handler's context, such as reading the requests of a client
 -- | stream to the end: `requests # Strom.runCollect # withoutRequests`.
-withoutRequests :: forall ctx withRequests requests err a. Row.Lacks "requests" ctx => Row.Cons "requests" requests ctx withRequests => OmIO (Record ctx) err a -> OmIO (Record withRequests) err a
+withoutRequests :: forall ctx withRequests requests err a. Row.Lacks "requests" ctx => Row.Cons "requests" requests ctx withRequests => Mog (Record ctx) err a -> Mog (Record withRequests) err a
 withoutRequests = providing (Record.delete (Proxy :: Proxy "requests"))
 
 -- | The handler's answer, the stream it makes, as the stream of the call.
-streamed :: forall ctx err a. OmIO ctx err (Strom ctx err a) -> Strom ctx err a
+streamed :: forall ctx err a. Mog ctx err (Strom ctx err a) -> Strom ctx err a
 streamed answer = Strom.fromOm answer # Strom.flatMap identity
 
-providing :: forall outer inner err a. (outer -> inner) -> OmIO inner err a -> OmIO outer err a
-providing narrow (OmIO om) = OmIO (withReaderT narrow om)
+providing :: forall outer inner err a. (outer -> inner) -> Mog inner err a -> Mog outer err a
+providing narrow (Mog om) = Mog (withReaderT narrow om)
 
 -- | Answers each method of the service with its handler. The handlers ask for nothing.
 registerService

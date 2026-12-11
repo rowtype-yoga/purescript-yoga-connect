@@ -9,7 +9,7 @@ package:
     - prelude: ">=6.0.3 <7.0.0"
     - strings: ">=6.1.0 <7.0.0"
     - yoga-connect-go: "*"
-    - yoga-go-http-om: "*"
+    - mog: "*"
     - yoga-strom-io: "*"
   run:
     main: Demo.Server

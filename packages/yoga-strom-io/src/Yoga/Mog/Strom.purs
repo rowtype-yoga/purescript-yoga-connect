@@ -1,4 +1,4 @@
--- | Streams in `OmIO` on Go, after ZIO's `ZStream`: pulled in chunks, failing with the errors of
+-- | Streams in `Mog` on Go, after ZIO's `ZStream`: pulled in chunks, failing with the errors of
 -- | the Om row, cleaning up after themselves, and stopped from outside through Go's
 -- | `context.Context`.
 -- |
@@ -17,7 +17,7 @@
 -- |
 -- | Names follow yoga-om-strom where it has them: `runFold`, `runCollect`, `runDrain`, `merge`,
 -- | `mapPar`, `buffer`, `catchAll`, `ensuring`, `bracket`.
-module Yoga.OmIO.Strom
+module Yoga.Mog.Strom
   ( Strom(..)
   , Pull
   , Step(..)
@@ -118,18 +118,18 @@ import Go.IO.Chan (Chan)
 import Go.IO.Select (onDone, onReceive, select2)
 import Go.IO.IORef (IORef, newIORef, readIORef, writeIORef)
 import Go.IO.MVar (MVar, newEmptyMVar, putMVar, readMVar)
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom.Context (Context)
-import Yoga.OmIO.Strom.Handoff (Handoff, Permits, acquire, acquireMany, awaitAllReleased, newHandoff, newPermits, offer, receive, release, releaseMany)
-import Yoga.OmIO.Strom.Schedule (Schedule, delayBefore)
-import Yoga.OmIO.Strom.Scope (Exit(..), Failure, Scope, addFinalizer, attempt, closeScope, contextOf, deadlinePassedIn, exitAfter, forkScope, forkScopeWithTimeout, interrupt, interrupted, isInterrupted, isInterruption, scoped, scopedWithin, sleep, throwIfInterrupted)
-import Yoga.OmIO.Strom.Scope (Scope, Exit(..), Failure, addFinalizer, contextOf, sleep) as Exports
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom.Context (Context)
+import Yoga.Mog.Strom.Handoff (Handoff, Permits, acquire, acquireMany, awaitAllReleased, newHandoff, newPermits, offer, receive, release, releaseMany)
+import Yoga.Mog.Strom.Schedule (Schedule, delayBefore)
+import Yoga.Mog.Strom.Scope (Exit(..), Failure, Scope, addFinalizer, attempt, closeScope, contextOf, deadlinePassedIn, exitAfter, forkScope, forkScopeWithTimeout, interrupt, interrupted, isInterrupted, isInterruption, scoped, scopedWithin, sleep, throwIfInterrupted)
+import Yoga.Mog.Strom.Scope (Scope, Exit(..), Failure, addFinalizer, contextOf, sleep) as Exports
 
 -- | Opened in a scope, a stream gives the pull that reads it.
-newtype Strom ctx err a = Strom (Scope ctx err -> OmIO ctx err (Pull ctx err a))
+newtype Strom ctx err a = Strom (Scope ctx err -> Mog ctx err (Pull ctx err a))
 
 -- | The next chunk, or the end. Once a pull has ended or failed, nobody pulls it again.
-type Pull ctx err a = OmIO ctx err (Step a)
+type Pull ctx err a = Mog ctx err (Step a)
 
 data Step a
   = Emit (Chunk a)
@@ -147,11 +147,11 @@ data HaltStrategy
 
 derive instance Eq HaltStrategy
 
-open :: forall ctx err a. Scope ctx err -> Strom ctx err a -> OmIO ctx err (Pull ctx err a)
+open :: forall ctx err a. Scope ctx err -> Strom ctx err a -> Mog ctx err (Pull ctx err a)
 open scope (Strom openIn) = openIn scope
 
 -- | A stream from what opens it: for streams over Go resources, such as a gRPC call.
-fromPull :: forall ctx err a. (Scope ctx err -> OmIO ctx err (Pull ctx err a)) -> Strom ctx err a
+fromPull :: forall ctx err a. (Scope ctx err -> Mog ctx err (Pull ctx err a)) -> Strom ctx err a
 fromPull = Strom
 
 instance Functor (Strom ctx err) where
@@ -207,7 +207,7 @@ fromChunks chunks = Strom \_ -> do
     pure (maybe End Emit (Array.index chunks index))
 
 -- | The computation's result.
-fromOm :: forall ctx err a. OmIO ctx err a -> Strom ctx err a
+fromOm :: forall ctx err a. Mog ctx err a -> Strom ctx err a
 fromOm computation = Strom \_ -> do
   done <- newIORef false # liftIO
   pure do
@@ -259,7 +259,7 @@ iterate next start = unfold (\element -> Just (element /\ next element)) start
 unfold :: forall ctx err a state. (state -> Maybe (a /\ state)) -> state -> Strom ctx err a
 unfold step start = unfoldM (pure <<< step) start
 
-unfoldM :: forall ctx err a state. (state -> OmIO ctx err (Maybe (a /\ state))) -> state -> Strom ctx err a
+unfoldM :: forall ctx err a state. (state -> Mog ctx err (Maybe (a /\ state))) -> state -> Strom ctx err a
 unfoldM step start = Strom \_ -> do
   current <- newIORef start # liftIO
   pure do
@@ -278,13 +278,13 @@ repeat element = Strom \_ -> pure (pure (Emit chunk))
   chunk = Array.replicate defaultChunkSize element
 
 -- | The computation's result, again and again.
-repeatOm :: forall ctx err a. OmIO ctx err a -> Strom ctx err a
+repeatOm :: forall ctx err a. Mog ctx err a -> Strom ctx err a
 repeatOm computation = Strom \_ -> pure do
   element <- computation
   pure (Emit [ element ])
 
 -- | The computation's result right away, and again as the schedule says.
-repeatOmWith :: forall ctx err a. Schedule -> OmIO ctx err a -> Strom ctx err a
+repeatOmWith :: forall ctx err a. Schedule -> Mog ctx err a -> Strom ctx err a
 repeatOmWith schedule computation = Strom \scope -> do
   repetitions <- newIORef 0 # liftIO
   pure do
@@ -315,8 +315,8 @@ every interval = Strom \scope -> do
 -- | is interrupted.
 bracket
   :: forall ctx err resource a
-   . OmIO ctx err resource
-  -> (resource -> OmIO ctx err Unit)
+   . Mog ctx err resource
+  -> (resource -> Mog ctx err Unit)
   -> (resource -> Strom ctx err a)
   -> Strom ctx err a
 bracket acquireResource releaseResource use = bracketExit acquireResource (\resource _ -> releaseResource resource) use
@@ -324,8 +324,8 @@ bracket acquireResource releaseResource use = bracketExit acquireResource (\reso
 -- | `bracket`, telling the release how the stream ended.
 bracketExit
   :: forall ctx err resource a
-   . OmIO ctx err resource
-  -> (resource -> Exit err -> OmIO ctx err Unit)
+   . Mog ctx err resource
+  -> (resource -> Exit err -> Mog ctx err Unit)
   -> (resource -> Strom ctx err a)
   -> Strom ctx err a
 bracketExit acquireResource releaseResource use = Strom \scope -> do
@@ -336,18 +336,18 @@ bracketExit acquireResource releaseResource use = Strom \scope -> do
 
 acquireRelease
   :: forall ctx err resource a
-   . OmIO ctx err resource
-  -> (resource -> OmIO ctx err Unit)
+   . Mog ctx err resource
+  -> (resource -> Mog ctx err Unit)
   -> (resource -> Strom ctx err a)
   -> Strom ctx err a
 acquireRelease = bracket
 
 -- | Runs the finalizer once the stream ends, fails or is interrupted.
-ensuring :: forall ctx err a. OmIO ctx err Unit -> Strom ctx err a -> Strom ctx err a
+ensuring :: forall ctx err a. Mog ctx err Unit -> Strom ctx err a -> Strom ctx err a
 ensuring finalizer stream = onExit (const finalizer) stream
 
 -- | Runs the finalizer with how the stream ended, once it ends, fails or is interrupted.
-onExit :: forall ctx err a. (Exit err -> OmIO ctx err Unit) -> Strom ctx err a -> Strom ctx err a
+onExit :: forall ctx err a. (Exit err -> Mog ctx err Unit) -> Strom ctx err a -> Strom ctx err a
 onExit finalize stream = Strom \scope -> do
   owned <- forkScope scope
   _ <- addFinalizer owned finalize
@@ -355,7 +355,7 @@ onExit finalize stream = Strom \scope -> do
 
 -- | Opens the stream in a scope of its own and closes that scope as soon as the stream ends or
 -- | fails, rather than when whoever reads it is done.
-openClosingAtEnd :: forall ctx err a. Scope ctx err -> Strom ctx err a -> OmIO ctx err (Pull ctx err a)
+openClosingAtEnd :: forall ctx err a. Scope ctx err -> Strom ctx err a -> Mog ctx err (Pull ctx err a)
 openClosingAtEnd owned stream = do
   opened <- try (open owned stream)
   case opened of
@@ -369,7 +369,7 @@ openClosingAtEnd owned stream = do
       Right End -> closeScope Ended owned $> End
       Right step -> pure step
 
-  closeAfter :: forall b. Failure err -> OmIO ctx err b
+  closeAfter :: forall b. Failure err -> Mog ctx err b
   closeAfter failure = do
     exit <- exitAfter owned failure
     closeScope exit owned
@@ -388,7 +388,7 @@ mapChunks change stream = Strom \scope -> do
     Emit chunk -> Emit (change chunk)
     End -> End
 
-mapChunksM :: forall ctx err a b. (Chunk a -> OmIO ctx err (Chunk b)) -> Strom ctx err a -> Strom ctx err b
+mapChunksM :: forall ctx err a b. (Chunk a -> Mog ctx err (Chunk b)) -> Strom ctx err a -> Strom ctx err b
 mapChunksM change stream = Strom \scope -> do
   pullUpstream <- open scope stream
   pure do
@@ -397,7 +397,7 @@ mapChunksM change stream = Strom \scope -> do
       Emit chunk -> Emit <$> change chunk
       End -> pure End
 
-mapM :: forall ctx err a b. (a -> OmIO ctx err b) -> Strom ctx err a -> Strom ctx err b
+mapM :: forall ctx err a b. (a -> Mog ctx err b) -> Strom ctx err a -> Strom ctx err b
 mapM f stream = mapChunksM (traverse f) stream
 
 mapIO :: forall ctx err a b. (a -> IO b) -> Strom ctx err a -> Strom ctx err b
@@ -410,7 +410,7 @@ filterMap :: forall ctx err a b. (a -> Maybe b) -> Strom ctx err a -> Strom ctx 
 filterMap f stream = mapChunks (Array.mapMaybe f) stream
 
 -- | Runs the computation on each element before passing it on.
-tap :: forall ctx err a. (a -> OmIO ctx err Unit) -> Strom ctx err a -> Strom ctx err a
+tap :: forall ctx err a. (a -> Mog ctx err Unit) -> Strom ctx err a -> Strom ctx err a
 tap f stream = mapChunksM (\chunk -> forEachIn chunk f $> chunk) stream
 
 -- | Each intermediate result of a left fold, the start excluded.
@@ -581,7 +581,7 @@ zipWith combine left right = Strom \scope -> do
       _, _ -> pure End
 
 -- | The leftover if there is one, or else the next chunk that isn't empty. `Nothing` at the end.
-refill :: forall ctx err a. Pull ctx err a -> Chunk a -> OmIO ctx err (Maybe (Chunk a))
+refill :: forall ctx err a. Pull ctx err a -> Chunk a -> Mog ctx err (Maybe (Chunk a))
 refill pull leftover
   | not (Array.null leftover) = pure (Just leftover)
   | otherwise = do
@@ -678,7 +678,7 @@ mapError change stream = Strom \scope -> do
   pull <- open scope stream `catchError` failChanged
   pure (pull `catchError` failChanged)
   where
-  failChanged :: forall b. Failure err -> OmIO ctx err b
+  failChanged :: forall b. Failure err -> Mog ctx err b
   failChanged failure = throwError (if isInterruption failure then failure else change failure)
 
 -- | If the stream fails, goes on with the other.
@@ -697,7 +697,7 @@ retry schedule stream = switchOnFailure startOver stream
 -- | says which stream to go on with, or `Nothing` to fail.
 switchOnFailure
   :: forall ctx err a
-   . (Scope ctx err -> Int -> Failure err -> OmIO ctx err (Maybe (Strom ctx err a)))
+   . (Scope ctx err -> Int -> Failure err -> Mog ctx err (Maybe (Strom ctx err a)))
   -> Strom ctx err a
   -> Strom ctx err a
 switchOnFailure decide stream = Strom \scope -> do
@@ -762,13 +762,13 @@ type Producer ctx err = { scope :: Scope ctx err, stopped :: MVar Unit }
 -- | Pulls the stream on a goroutine of its own and hands over each chunk, then how it ended. It
 -- | stops at its next handover once its scope is interrupted. The stream's finalizers run on that
 -- | goroutine, and the scope it was started in waits for it when it closes.
-startProducer :: forall ctx err a. Scope ctx err -> Handoff (Signal err a) -> Int -> Strom ctx err a -> OmIO ctx err (Producer ctx err)
+startProducer :: forall ctx err a. Scope ctx err -> Handoff (Signal err a) -> Int -> Strom ctx err a -> Mog ctx err (Producer ctx err)
 startProducer scope handoff source stream = do
   producerScope <- forkScope scope
   stopped <- newEmptyMVar # liftIO
   _ <- addFinalizer scope \_ -> readMVar stopped # liftIO
   context <- ask
-  _ <- forkIO (void (runOmIO context (produce producerScope)) `finally` putMVar stopped unit) # liftIO
+  _ <- forkIO (void (runMog context (produce producerScope)) `finally` putMVar stopped unit) # liftIO
   pure { scope: producerScope, stopped }
   where
   produce producerScope = do
@@ -796,7 +796,7 @@ startProducer scope handoff source stream = do
   handOver producerScope signal = void (offer (contextOf producerScope) handoff signal # liftIO)
 
 -- | Interrupts the producer and waits until it has stopped and closed its scope.
-stopProducer :: forall ctx err. Producer ctx err -> OmIO ctx err Unit
+stopProducer :: forall ctx err. Producer ctx err -> Mog ctx err Unit
 stopProducer { scope, stopped } = do
   interrupt scope # liftIO
   readMVar stopped # liftIO
@@ -952,7 +952,7 @@ zipLatestWith combine left right =
 
 -- | `mapM`, with up to `parallelism` elements worked on at once, each on a goroutine of its own.
 -- | The results keep the elements' order.
-mapPar :: forall ctx err a b. Int -> (a -> OmIO ctx err b) -> Strom ctx err a -> Strom ctx err b
+mapPar :: forall ctx err a b. Int -> (a -> Mog ctx err b) -> Strom ctx err a -> Strom ctx err b
 mapPar parallelism f stream
   | parallelism <= 1 = mapM f stream
   | otherwise =
@@ -983,7 +983,7 @@ mapPar parallelism f stream
     either throwError pure result
 
 -- | `mapPar`, with the results in the order they're done.
-mapParUnordered :: forall ctx err a b. Int -> (a -> OmIO ctx err b) -> Strom ctx err a -> Strom ctx err b
+mapParUnordered :: forall ctx err a b. Int -> (a -> Mog ctx err b) -> Strom ctx err a -> Strom ctx err b
 mapParUnordered parallelism f stream = Strom \scope -> do
   results <- newHandoff parallelism # liftIO
   producer <- startProducer scope results 0 (inChunksOfAtMost parallelism stream # feedingWorkers results)
@@ -1031,9 +1031,9 @@ runWorker
   :: forall ctx err b
    . Scope ctx err
   -> Permits
-  -> OmIO ctx err b
+  -> Mog ctx err b
   -> (Either (Failure err) b -> IO Unit)
-  -> OmIO ctx err Unit
+  -> Mog ctx err Unit
 runWorker scope permits work done = do
   permitted <- acquire (contextOf scope) permits # liftIO
   unless permitted (throwError interrupted)
@@ -1041,11 +1041,11 @@ runWorker scope permits work done = do
   _ <- forkIO (workAndRelease context) # liftIO
   pure unit
   where
-  workAndRelease context = (runOmIO context (attempt work) >>= either (done <<< Left) done) `finally` release permits
+  workAndRelease context = (runMog context (attempt work) >>= either (done <<< Left) done) `finally` release permits
 
 -- | Drains the stream on a goroutine of its own, in a child of the scope, which waits for it when
 -- | it closes. Closing the scope interrupts it.
-forkDrain :: forall ctx err a. Scope ctx err -> Strom ctx err a -> OmIO ctx err Unit
+forkDrain :: forall ctx err a. Scope ctx err -> Strom ctx err a -> Mog ctx err Unit
 forkDrain scope stream = do
   handoff <- newHandoff 1 # liftIO
   void (startProducer scope handoff 0 (drained stream))
@@ -1067,17 +1067,17 @@ drained stream = Strom \scope -> do
 --------------------------------------------------------------------------------
 
 -- | Runs the computation on each element, in order.
-forEach :: forall ctx err a. (a -> OmIO ctx err Unit) -> Strom ctx err a -> OmIO ctx err Unit
+forEach :: forall ctx err a. (a -> Mog ctx err Unit) -> Strom ctx err a -> Mog ctx err Unit
 forEach f stream = scoped \scope -> forEachChunkIn scope (\chunk -> forEachIn chunk f) stream
 
 -- | `forEach`, interrupted once the context is done: a gRPC call's.
-forEachWithin :: forall ctx err a. Context -> (a -> OmIO ctx err Unit) -> Strom ctx err a -> OmIO ctx err Unit
+forEachWithin :: forall ctx err a. Context -> (a -> Mog ctx err Unit) -> Strom ctx err a -> Mog ctx err Unit
 forEachWithin context f stream = scopedWithin context \scope -> forEachChunkIn scope (\chunk -> forEachIn chunk f) stream
 
-runFold :: forall ctx err a b. b -> (b -> a -> b) -> Strom ctx err a -> OmIO ctx err b
+runFold :: forall ctx err a b. b -> (b -> a -> b) -> Strom ctx err a -> Mog ctx err b
 runFold start step stream = foldChunks start (\accumulated chunk -> pure (Array.foldl step accumulated chunk)) stream
 
-runFoldM :: forall ctx err a b. b -> (b -> a -> OmIO ctx err b) -> Strom ctx err a -> OmIO ctx err b
+runFoldM :: forall ctx err a b. b -> (b -> a -> Mog ctx err b) -> Strom ctx err a -> Mog ctx err b
 runFoldM start step stream = foldChunks start (\accumulated chunk -> foldIn chunk accumulated) stream
   where
   foldIn chunk accumulated = foldFrom chunk 0 accumulated
@@ -1085,30 +1085,30 @@ runFoldM start step stream = foldChunks start (\accumulated chunk -> foldIn chun
     Nothing -> pure accumulated
     Just element -> step accumulated element >>= foldFrom chunk (index + 1)
 
-runCollect :: forall ctx err a. Strom ctx err a -> OmIO ctx err (Array a)
+runCollect :: forall ctx err a. Strom ctx err a -> Mog ctx err (Array a)
 runCollect stream = Array.concat <$> foldChunks [] (\chunks chunk -> pure (Array.snoc chunks chunk)) stream
 
-runDrain :: forall ctx err a. Strom ctx err a -> OmIO ctx err Unit
+runDrain :: forall ctx err a. Strom ctx err a -> Mog ctx err Unit
 runDrain stream = foldChunks unit (\_ _ -> pure unit) stream
 
 -- | The first element, if there is one. The stream is closed right after it.
-runHead :: forall ctx err a. Strom ctx err a -> OmIO ctx err (Maybe a)
+runHead :: forall ctx err a. Strom ctx err a -> Mog ctx err (Maybe a)
 runHead stream = scoped \scope -> do
   pull <- open scope stream
   firstChunk <- refill pull []
   pure (firstChunk >>= Array.head)
 
-runLast :: forall ctx err a. Strom ctx err a -> OmIO ctx err (Maybe a)
+runLast :: forall ctx err a. Strom ctx err a -> Mog ctx err (Maybe a)
 runLast stream = foldChunks Nothing (\latest chunk -> pure (Array.last chunk <|> latest)) stream
 
 -- | Folds the chunks in a scope of its own, which closes at the end.
-foldChunks :: forall ctx err a b. b -> (b -> Chunk a -> OmIO ctx err b) -> Strom ctx err a -> OmIO ctx err b
+foldChunks :: forall ctx err a b. b -> (b -> Chunk a -> Mog ctx err b) -> Strom ctx err a -> Mog ctx err b
 foldChunks start step stream = scoped \scope -> do
   pull <- open scope stream
   foldPulled step scope pull start
 
 -- | Folds what the pull gives, chunk by chunk, until it ends.
-foldPulled :: forall ctx err a b. (b -> Chunk a -> OmIO ctx err b) -> Scope ctx err -> Pull ctx err a -> b -> OmIO ctx err b
+foldPulled :: forall ctx err a b. (b -> Chunk a -> Mog ctx err b) -> Scope ctx err -> Pull ctx err a -> b -> Mog ctx err b
 foldPulled step scope pull accumulated = do
   throwIfInterrupted scope
   pulled <- pull
@@ -1116,13 +1116,13 @@ foldPulled step scope pull accumulated = do
     End -> pure accumulated
     Emit chunk -> step accumulated chunk >>= foldPulled step scope pull
 
-forEachChunkIn :: forall ctx err a. Scope ctx err -> (Chunk a -> OmIO ctx err Unit) -> Strom ctx err a -> OmIO ctx err Unit
+forEachChunkIn :: forall ctx err a. Scope ctx err -> (Chunk a -> Mog ctx err Unit) -> Strom ctx err a -> Mog ctx err Unit
 forEachChunkIn scope eachChunk stream = do
   pull <- open scope stream
   foldPulled (\_ chunk -> eachChunk chunk) scope pull unit
 
 -- | Runs the computation on each element of the chunk, in order.
-forEachIn :: forall ctx err a. Chunk a -> (a -> OmIO ctx err Unit) -> OmIO ctx err Unit
+forEachIn :: forall ctx err a. Chunk a -> (a -> Mog ctx err Unit) -> Mog ctx err Unit
 forEachIn chunk f = forEachFrom 0
   where
   forEachFrom index = case Array.index chunk index of

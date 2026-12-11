@@ -26,15 +26,15 @@ import Go.IO.Context (background, cancel, withTimeout)
 import Yoga.Connect.Client (Connection, client, clientWithin, connect)
 import Yoga.Connect.Server (Host(..), Port(..), createServer, listen, reject, serveWith)
 import Yoga.Connect.Status (Code(..), ConnectError(..))
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom (Exit(..), Strom)
-import Yoga.OmIO.Strom as Strom
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom (Exit(..), Strom)
+import Yoga.Mog.Strom as Strom
 
 spec :: Spec Unit
 spec = describe "a server and a client derived from the same service row" do
   it "answers each kind of method, and a rejection with its code" do
     { connection } <- startServer
-    outcome <- runOmIO unit (callEach connection) # toAff
+    outcome <- runMog unit (callEach connection) # toAff
     either (const Nothing) Just outcome `shouldEqual` Just
       { hello: "Hi, Ada"
       , greetings: [ { index: 1, text: "Ada" }, { index: 2, text: "Ada" } ]
@@ -103,7 +103,7 @@ type GreeterClient =
   , chat :: Streaming ChatMessage -> Streaming ChatMessage
   )
 
-type Calling = OmIO Unit (connectError :: ConnectError)
+type Calling = Mog Unit (connectError :: ConnectError)
 
 type Streaming = Strom Unit (connectError :: ConnectError)
 
@@ -111,10 +111,10 @@ type Streaming = Strom Unit (connectError :: ConnectError)
 callWith
   :: forall a
    . Connection
-  -> ({ | GreeterClient } -> OmIO Unit (connectError :: ConnectError) a)
+  -> ({ | GreeterClient } -> Mog Unit (connectError :: ConnectError) a)
   -> Aff (Either String a)
 callWith connection calls = do
-  outcome <- runOmIO unit (calls (client greeter connection)) # toAff
+  outcome <- runMog unit (calls (client greeter connection)) # toAff
   pure (lmap describe outcome)
   where
   describe = Variant.case_
@@ -127,11 +127,11 @@ callWithin
   :: forall a
    . Milliseconds
   -> Connection
-  -> ({ | GreeterClient } -> OmIO Unit (connectError :: ConnectError) a)
+  -> ({ | GreeterClient } -> Mog Unit (connectError :: ConnectError) a)
   -> Aff (Either (Maybe Code) a)
 callWithin duration connection calls = toAff do
   deadline /\ cancelDeadline <- withTimeout duration background
-  outcome <- runOmIO unit (calls (clientWithin deadline greeter connection))
+  outcome <- runMog unit (calls (clientWithin deadline greeter connection))
   cancel cancelDeadline
   pure (lmap codeOf outcome)
   where
@@ -160,7 +160,7 @@ entriesAfterAWhile log = toAff do
 
 callEach
   :: Connection
-  -> OmIO Unit (connectError :: ConnectError)
+  -> Mog Unit (connectError :: ConnectError)
        { hello :: String
        , greetings :: Array Greeting
        , everyone :: String
@@ -189,7 +189,7 @@ callEach connection = do
 
 type Context = { greeting :: String, log :: Log }
 
-sayHello :: HelloRequest -> OmIO Context (notFound :: String) HelloReply
+sayHello :: HelloRequest -> Mog Context (notFound :: String) HelloReply
 sayHello { name } = do
   { greeting } <- ask
   when (name == "slow") (threadDelay (Milliseconds 2000.0) # liftIO)
@@ -203,7 +203,7 @@ listGreetings { name, count } = Strom.every (Milliseconds 1.0)
   # map (\tick -> { index: tick + 1, text: name })
   # Strom.onExit (logExit "listGreetings")
 
-greetEveryone :: forall ctx. Strom ctx () HelloRequest -> OmIO ctx () HelloReply
+greetEveryone :: forall ctx. Strom ctx () HelloRequest -> Mog ctx () HelloReply
 greetEveryone people = do
   names <- people # Strom.runFold "" (\names person -> names <> person.name <> ", ")
   pure { message: names }
@@ -217,7 +217,7 @@ heartbeatChat incoming = Strom.mergeHaltLeft echoes heartbeats
     # map (\tick -> { from: "heartbeat", text: show tick })
     # Strom.onExit (logExit "heartbeats")
 
-logExit :: forall err. String -> Exit err -> OmIO Context err Unit
+logExit :: forall err. String -> Exit err -> Mog Context err Unit
 logExit name exit = do
   { log } <- ask
   atomicModifyIORef' log (\entries -> Array.snoc entries (name <> " " <> describeExit exit) /\ unit) # liftIO

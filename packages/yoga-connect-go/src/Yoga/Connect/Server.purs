@@ -9,7 +9,7 @@
 -- |     log "listening"
 -- | ```
 -- |
--- | A handler runs in `OmIO`, on the call's own goroutine: decode, handler, encode. Its error row
+-- | A handler runs in `Mog`, on the call's own goroutine: decode, handler, encode. Its error row
 -- | holds the status codes it rejects calls with (`Rejections`); any other exception is
 -- | `internal`.
 -- |
@@ -18,9 +18,9 @@
 -- |
 -- | | Method | Handler |
 -- | | --- | --- |
--- | | `Unary req res` | `req -> OmIO ctx err res` |
+-- | | `Unary req res` | `req -> Mog ctx err res` |
 -- | | `ServerStream req res` | `req -> Strom ctx err res` |
--- | | `ClientStream req res` | `Strom ctx err req -> OmIO ctx err res` |
+-- | | `ClientStream req res` | `Strom ctx err req -> Mog ctx err res` |
 -- | | `BidiStream req res` | `Strom ctx err req -> Strom ctx err res` |
 module Yoga.Connect.Server
   ( Server
@@ -36,7 +36,7 @@ module Yoga.Connect.Server
   , serveMethod
   , class ServeRejecting
   , serveRejecting
-  , module Yoga.Go.HTTP.Om.Server
+  , module Yoga.HTTP.Mog.Server
   ) where
 
 import Prelude
@@ -63,12 +63,12 @@ import Yoga.Connect.Status (Code(..), Rejections, codeNumber)
 import Data.Maybe (Maybe(..))
 import Data.String (Pattern(..))
 import Data.String as String
-import Yoga.Go.HTTP.Om.Server (BoundAddress, Host(..), ListenOptions, Port(..))
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom (Step(..), Strom)
-import Yoga.OmIO.Strom as Strom
-import Yoga.OmIO.Strom.Context (Context, isDone)
-import Yoga.OmIO.Strom.Scope (interrupted)
+import Yoga.HTTP.Mog.Server (BoundAddress, Host(..), ListenOptions, Port(..))
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom (Step(..), Strom)
+import Yoga.Mog.Strom as Strom
+import Yoga.Mog.Strom.Context (Context, isDone)
+import Yoga.Mog.Strom.Scope (interrupted)
 import Yoga.Protobuf.Bytes (Bytes)
 import Yoga.Protobuf.Codec as Codec
 
@@ -165,14 +165,14 @@ class ServeRejecting :: Type -> Type -> Type -> Row Type -> Constraint
 class ServeRejecting method handler ctx err | handler -> err where
   serveRejecting :: (Variant err -> Rejected) -> ctx -> method -> handler -> Server -> Effect Unit
 
--- | `TypeEquals` lets a handler that works in any context, `forall ctx. … OmIO ctx …`, take
+-- | `TypeEquals` lets a handler that works in any context, `forall ctx. … Mog ctx …`, take
 -- | the server's.
-instance TypeEquals ctx handlerContext => ServeRejecting (Unary request response) (request -> OmIO handlerContext err response) ctx err where
+instance TypeEquals ctx handlerContext => ServeRejecting (Unary request response) (request -> Mog handlerContext err response) ctx err where
   serveRejecting rejecting context (Unary method) handler server = runEffectFn3 unaryImpl method.procedure answer server
     where
     answer call = case Codec.decode method.request (requestImpl call) of
       Left problem -> failCall call InvalidArgument (show problem)
-      Right request -> runOmIO (to context) (handler request) >>= case _ of
+      Right request -> runMog (to context) (handler request) >>= case _ of
         Left problem -> failWith rejecting method.procedure call problem
         Right response -> respondWith call method.response response
 
@@ -181,21 +181,21 @@ instance TypeEquals ctx handlerContext => ServeRejecting (ServerStream request r
     where
     answer call = case Codec.decode method.request (requestImpl call) of
       Left problem -> failCall call InvalidArgument (show problem)
-      Right request -> runOmIO (to context) (respondWithStream call method.response (handler request)) >>= case _ of
+      Right request -> runMog (to context) (respondWithStream call method.response (handler request)) >>= case _ of
         Left problem -> failWith rejecting method.procedure call problem
         Right _ -> pure unit
 
-instance TypeEquals ctx handlerContext => ServeRejecting (ClientStream request response) (Strom handlerContext err request -> OmIO handlerContext err response) ctx err where
+instance TypeEquals ctx handlerContext => ServeRejecting (ClientStream request response) (Strom handlerContext err request -> Mog handlerContext err response) ctx err where
   serveRejecting rejecting context (ClientStream method) handler server = runEffectFn3 clientStreamImpl method.procedure answer server
     where
-    answer call = runOmIO (to context) (handler (incoming call method.request)) >>= case _ of
+    answer call = runMog (to context) (handler (incoming call method.request)) >>= case _ of
       Left problem -> failWith rejecting method.procedure call problem
       Right response -> respondWith call method.response response
 
 instance TypeEquals ctx handlerContext => ServeRejecting (BidiStream request response) (Strom handlerContext err request -> Strom handlerContext err response) ctx err where
   serveRejecting rejecting context (BidiStream method) handler server = runEffectFn3 bidiStreamImpl method.procedure answer server
     where
-    answer call = runOmIO (to context) (respondWithStream call method.response (handler (incoming call method.request))) >>= case _ of
+    answer call = runMog (to context) (respondWithStream call method.response (handler (incoming call method.request))) >>= case _ of
       Left problem -> failWith rejecting method.procedure call problem
       Right _ -> pure unit
 
@@ -205,11 +205,11 @@ respondWith call codec response = IO (Codec.encodeEffect codec response >>= runE
 
 -- | Sends each response as it comes, within the call's context: once the client is gone, the
 -- | stream is interrupted.
-respondWithStream :: forall ctx err response. Call -> Codec.Codec response -> Strom ctx err response -> OmIO ctx err Unit
+respondWithStream :: forall ctx err response. Call -> Codec.Codec response -> Strom ctx err response -> Mog ctx err Unit
 respondWithStream call codec responses = Strom.forEachWithin (contextImpl call) (sendTo call codec) responses
 
 -- | Sends the response, and fails with `interrupted` once the client is gone.
-sendTo :: forall ctx err response. Call -> Codec.Codec response -> response -> OmIO ctx err Unit
+sendTo :: forall ctx err response. Call -> Codec.Codec response -> response -> Mog ctx err Unit
 sendTo call codec response = do
   sent <- IO (Codec.encodeEffect codec response >>= runEffectFn2 sendImpl call) # liftIO
   unless sent (throwError interrupted)

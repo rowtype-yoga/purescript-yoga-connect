@@ -14,8 +14,8 @@ import Go.IO (IO, getNumCapabilities, launchIO_)
 import Go.IO.Console (log)
 import Go.IO.IORef (modifyIORef, newIORef, readIORef)
 import Go.IO.Internal (IO(..))
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
-import Yoga.OmIO.Strom as Strom
+import Mog (Mog, liftIO, runMog)
+import Yoga.Mog.Strom as Strom
 
 main :: Effect Unit
 main = launchIO_ do
@@ -54,7 +54,7 @@ mapParTotal count = Strom.range 0 count
 
 sumOf :: Strom.Strom Unit () Number -> IO Number
 sumOf stream = do
-  total <- runOmIO unit (Strom.runFold 0.0 (+) stream)
+  total <- runMog unit (Strom.runFold 0.0 (+) stream)
   pure (either (const 0.0) identity total)
 
 sensorReadings :: Int -> Array Number
@@ -65,10 +65,10 @@ calibrated reading = reading * 1.19
 
 streamTotal :: Array Number -> IO Number
 streamTotal readings = do
-  total <- runOmIO unit (calibratedTotal readings)
+  total <- runMog unit (calibratedTotal readings)
   pure (either (const 0.0) identity total)
 
-calibratedTotal :: Array Number -> OmIO Unit () Number
+calibratedTotal :: Array Number -> Mog Unit () Number
 calibratedTotal readings = Strom.fromArray readings
   # Strom.rechunk 4096
   # map calibrated
@@ -88,10 +88,10 @@ loopTotal readings = addFrom 0 0.0
 rangeTotal :: Int -> IO Number
 rangeTotal count = do
   sent <- newIORef 0
-  _ <- runOmIO unit (sendTripled count \tripled -> modifyIORef sent (_ + tripled) # liftIO)
+  _ <- runMog unit (sendTripled count \tripled -> modifyIORef sent (_ + tripled) # liftIO)
   toNumber <$> readIORef sent
 
-sendTripled :: Int -> (Int -> OmIO Unit () Unit) -> OmIO Unit () Unit
+sendTripled :: Int -> (Int -> Mog Unit () Unit) -> Mog Unit () Unit
 sendTripled count send = Strom.range 0 count
   # map (_ * 3)
   # Strom.take (count / 2)

@@ -22,16 +22,16 @@ import Go.IO.Chan (Chan, newChan)
 import Go.IO.Context (Context, background, cancel, withCancel)
 import Go.IO.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Time.Duration (Milliseconds(..))
-import Yoga.OmIO.Strom (Exit(..))
+import Yoga.Mog.Strom (Exit(..))
 import Test.Fixtures.TickerProto as Generated
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual)
 import Type.Proxy (Proxy(..))
 import Data.Tuple.Nested ((/\))
 import Yoga.Connect.Client as Generic
-import Yoga.Connect.Om (WithCode, type (:=), BidiStream, ClientStream, Connection, ConnectError(..), Handler, Host(..), Message, OmIO, Port(..), ServerStream, Service, Unary, ask, client, connect, createServer, handle, liftIO, listen, registerServiceWith, reject, runOmIO, withoutRequests)
+import Yoga.Connect.Om (WithCode, type (:=), BidiStream, ClientStream, Connection, ConnectError(..), Handler, Host(..), Message, Mog, Port(..), ServerStream, Service, Unary, ask, client, connect, createServer, handle, liftIO, listen, registerServiceWith, reject, runMog, withoutRequests)
 import Yoga.Connect.Server as Server
-import Yoga.OmIO.Strom as Strom
+import Yoga.Mog.Strom as Strom
 
 type Shop = Service "test.v1.Shop"
   { price :: Unary Item Price (notFound :: String)
@@ -137,8 +137,8 @@ spec = describe "a server and a client of a service type" do
 
 type Failures = (notFound :: String, invalidArgument :: String, failedPrecondition :: String, soldOut :: Int, banned :: String, backordered :: { name :: String, weeks :: Int }, connectError :: ConnectError)
 
-calling :: forall a. OmIO Unit Failures a -> Aff (Either String a)
-calling calls = runOmIO unit calls # toAff <#> lmap describeFailure
+calling :: forall a. Mog Unit Failures a -> Aff (Either String a)
+calling calls = runMog unit calls # toAff <#> lmap describeFailure
 
 describeFailure :: Variant (exception :: Error | Failures) -> String
 describeFailure = Variant.match
@@ -152,14 +152,14 @@ describeFailure = Variant.match
   , exception: message
   }
 
-seenWithoutRefusals :: Connection -> OmIO Unit Failures (Maybe { code :: Code, message :: String, types :: Array String })
+seenWithoutRefusals :: Connection -> Mog Unit Failures (Maybe { code :: Code, message :: String, types :: Array String })
 seenWithoutRefusals connection = do
   refused <- try ((client @ShopWithoutRefusals connection).order { name: "cake", count: 9 })
   pure case refused of
     Left failure -> failure # Variant.on (Proxy :: Proxy "connectError") (\(ConnectError { code, message: why, details }) -> Just { code, message: why, types: details <#> _.typeName }) (const Nothing)
     Right _ -> Nothing
 
-refusalsOf :: Connection -> OmIO Unit Failures (Array (Either String { cents :: Int }))
+refusalsOf :: Connection -> Mog Unit Failures (Array (Either String { cents :: Int }))
 refusalsOf connection = for orders \request -> try (shop.order request) <#> lmap describeRefusal
   where
   shop = client @Shop connection
@@ -282,8 +282,8 @@ chattyEnds = toAff do
   threadDelay (Milliseconds 200.0)
   readIORef log
   where
-  walkAway connection lines context = void (runOmIO unit (talk connection lines context))
-  talk :: Connection -> Chan String -> Context -> OmIO Unit (connectError :: ConnectError) Unit
+  walkAway connection lines context = void (runMog unit (talk connection lines context))
+  talk :: Connection -> Chan String -> Context -> Mog Unit (connectError :: ConnectError) Unit
   talk connection lines context = (client @Chatty connection).chat (Strom.succeed "hello" <> Strom.fromChan lines) # Strom.forEachWithin context \_ -> pure unit
   chat :: Handler (BidiStream String String ()) (log :: IORef (Array String))
   chat = handle do

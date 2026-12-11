@@ -28,7 +28,7 @@ module Yoga.Connect.Om
   , module Yoga.Connect.Client
   , module Yoga.Connect.Status
   , module Yoga.Connect.Rejection
-  , module Yoga.Go.HTTP.OmIO
+  , module Mog
   , module Control.Monad.Reader
   ) where
 
@@ -44,4 +44,4 @@ import Yoga.Connect.Rejection (WithCode)
 import Yoga.Connect.Schema (BidiStream, ClientStream, ServerStream, Service, Unary)
 import Yoga.Connect.Server (BoundAddress, Host(..), Port(..), Server, createServer, listen)
 import Yoga.Connect.Status (Code(..), ConnectError(..), codeName)
-import Yoga.Go.HTTP.OmIO (OmIO, liftIO, runOmIO)
+import Mog (Mog, liftIO, runMog)

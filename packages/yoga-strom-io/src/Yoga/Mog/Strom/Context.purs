@@ -1,6 +1,6 @@
 -- | Go's `context.Context`, from go-io: how a stream learns that it should stop, because whoever
 -- | reads it is done, a deadline passed or a gRPC client hung up.
-module Yoga.OmIO.Strom.Context
+module Yoga.Mog.Strom.Context
   ( module Exports
   , isDone
   , deadlinePassed
